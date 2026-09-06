@@ -1,0 +1,314 @@
+import { useState, useEffect } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
+import db from '../../database/db';
+import './Home.css';
+
+export default function Home() {
+    const [banners, setBanners] = useState([]);
+    const [categories, setCategories] = useState([]);
+    const [promoProducts, setPromoProducts] = useState([]);
+    const [bestSellers, setBestSellers] = useState([]);
+    const [newProducts, setNewProducts] = useState([]);
+    const [differentials, setDifferentials] = useState([]);
+    const [testimonials, setTestimonials] = useState([]);
+    const [faqs, setFaqs] = useState([]);
+    const [settings, setSettings] = useState({});
+    const [currentBanner, setCurrentBanner] = useState(0);
+    const navigate = useNavigate();
+
+    useEffect(() => {
+        loadData();
+    }, []);
+
+    useEffect(() => {
+        if (banners.length <= 1) return;
+        const interval = setInterval(() => {
+            setCurrentBanner(prev => (prev + 1) % banners.length);
+        }, 5000);
+        return () => clearInterval(interval);
+    }, [banners]);
+
+    async function loadData() {
+        const [bnrs, cats, prods, diffContent, tests, faqItems, sett] = await Promise.all([
+            db.query('banners', b => b.active),
+            db.query('categories', c => c.active),
+            db.query('products', p => p.active),
+            db.getById('site_content', 'differentials'),
+            db.query('testimonials', t => t.active && t.approved),
+            db.query('faq', f => f.active),
+            db.getById('settings', 'company')
+        ]);
+        setBanners(bnrs.sort((a, b) => a.order - b.order));
+        setCategories(cats.filter(c => c.featured).sort((a, b) => a.order - b.order));
+        setPromoProducts(prods.filter(p => p.promo_price && p.stock > 0).slice(0, 8));
+        setBestSellers([...prods].sort((a, b) => (b.sales_count || 0) - (a.sales_count || 0)).slice(0, 8));
+        setNewProducts([...prods].sort((a, b) => new Date(b.created_at) - new Date(a.created_at)).slice(0, 8));
+        setDifferentials(diffContent?.items || []);
+        setTestimonials(tests);
+        const defaultFaqs = [
+            { id: 'f1', question: 'Vocês trabalham com quais marcas?', answer: 'Trabalhamos com as melhores marcas nacionais e importadas. Nossa seleção inclui marcas premium e opções com excelente custo-benefício para todos os estilos.', order: 1 },
+            { id: 'f2', question: 'Como funciona a troca de peças?', answer: 'Você tem até 30 dias para trocar. A peça deve estar com etiqueta original, sem uso, e acompanhada da nota fiscal. Trocas por tamanho são gratuitas.', order: 2 },
+            { id: 'f3', question: 'Vocês fazem entregas?', answer: 'Sim! Realizamos entregas para toda a região. Consulte prazos e valores no checkout. Compras acima de um valor mínimo têm frete grátis.', order: 3 },
+            { id: 'f4', question: 'Onde vocês estão localizados?', answer: 'Nosso endereço será informado em breve. Acompanhe nossas redes sociais para novidades!', order: 4 },
+            { id: 'f5', question: 'Quais as formas de pagamento aceitas?', answer: 'Aceitamos Pix, dinheiro, cartões de crédito e débito de todas as bandeiras. Parcelamos em até 12x no cartão de crédito.', order: 5 }
+        ];
+
+        setFaqs(faqItems?.length > 0 ? faqItems.sort((a, b) => a.order - b.order) : defaultFaqs);
+        setSettings(sett || {});
+    }
+
+    return (
+        <div className="home">
+            {/* Hero Banner */}
+            <section className="hero">
+                {banners.map((banner, i) => (
+                    <div
+                        key={banner.id}
+                        className={`hero-slide ${i === currentBanner ? 'active' : ''}`}
+                        style={{ background: banner.bg_color || '#0a0a0a' }}
+                    >
+                        <div className="container hero-content">
+                            <div className="hero-text">
+                                <h1 className="hero-title">{banner.title}</h1>
+                                <p className="hero-subtitle">{banner.subtitle}</p>
+                                {banner.cta_text && (
+                                    <Link to={banner.cta_link || '/loja'} className="btn btn-primary btn-lg">
+                                        {banner.cta_text} →
+                                    </Link>
+                                )}
+                            </div>
+                        </div>
+                    </div>
+                ))}
+                <div className="hero-dots">
+                    {banners.map((_, i) => (
+                        <button
+                            key={i}
+                            className={`hero-dot ${i === currentBanner ? 'active' : ''}`}
+                            onClick={() => setCurrentBanner(i)}
+                        />
+                    ))}
+                </div>
+            </section>
+
+            {/* Quick Actions */}
+            <section className="section quick-actions">
+                <div className="container">
+                    <div className="quick-grid">
+                        <Link to="/loja" className="quick-card">
+                            <div className="quick-icon" style={{ background: 'rgba(37,99,235,0.15)' }}>👔</div>
+                            <h3>Camisas</h3>
+                            <p>Social, casual e esportiva</p>
+                        </Link>
+                        <Link to="/loja" className="quick-card">
+                            <div className="quick-icon" style={{ background: 'rgba(59,130,246,0.15)' }}>👖</div>
+                            <h3>Calças & Bermudas</h3>
+                            <p>Jeans, sarja e moletom</p>
+                        </Link>
+                        <Link to="/loja" className="quick-card">
+                            <div className="quick-icon" style={{ background: 'rgba(34,197,94,0.15)' }}>👟</div>
+                            <h3>Calçados</h3>
+                            <p>Tênis, sapatos e sandálias</p>
+                        </Link>
+                        <Link to="/loja" className="quick-card">
+                            <div className="quick-icon" style={{ background: 'rgba(234,179,8,0.15)' }}>🧢</div>
+                            <h3>Acessórios</h3>
+                            <p>Bonés, cintos e carteiras</p>
+                        </Link>
+                    </div>
+                </div>
+            </section>
+
+            {/* Categories */}
+            <section className="section">
+                <div className="container">
+                    <h2 className="section-title">Categorias em Destaque</h2>
+                    <p className="section-subtitle">Encontre seu estilo</p>
+                    <div className="categories-grid">
+                        {categories.map(cat => (
+                            <Link to={`/loja?categoria=${cat.id}`} key={cat.id} className="category-card">
+                                <span className="category-icon">{cat.icon}</span>
+                                <span className="category-name">{cat.name}</span>
+                            </Link>
+                        ))}
+                    </div>
+                </div>
+            </section>
+
+            {/* Promo Products */}
+            {promoProducts.length > 0 && (
+                <section className="section section-promo">
+                    <div className="container">
+                        <div className="section-header-row">
+                            <div>
+                                <h2 className="section-title">🔥 Promoções</h2>
+                                <p className="section-subtitle">Ofertas imperdíveis por tempo limitado</p>
+                            </div>
+                            <Link to="/loja?promo=true" className="btn btn-outline btn-sm">Ver Todas →</Link>
+                        </div>
+                        <div className="products-grid">
+                            {promoProducts.map(prod => (
+                                <ProductCard key={prod.id} product={prod} />
+                            ))}
+                        </div>
+                    </div>
+                </section>
+            )}
+
+            {/* Best Sellers */}
+            <section className="section">
+                <div className="container">
+                    <div className="section-header-row">
+                        <div>
+                            <h2 className="section-title">⭐ Mais Vendidos</h2>
+                            <p className="section-subtitle">Os favoritos dos nossos clientes</p>
+                        </div>
+                        <Link to="/loja?ordem=mais-vendidos" className="btn btn-outline btn-sm">Ver Todos →</Link>
+                    </div>
+                    <div className="products-grid">
+                        {bestSellers.map(prod => (
+                            <ProductCard key={prod.id} product={prod} />
+                        ))}
+                    </div>
+                </div>
+            </section>
+
+            {/* New Products */}
+            <section className="section" style={{ background: 'rgba(255,255,255,0.02)' }}>
+                <div className="container">
+                    <div className="section-header-row">
+                        <div>
+                            <h2 className="section-title">✨ Novidades</h2>
+                            <p className="section-subtitle">Acabou de chegar na Multimarcas</p>
+                        </div>
+                        <Link to="/loja?ordem=novidades" className="btn btn-outline btn-sm">Ver Todos →</Link>
+                    </div>
+                    <div className="products-grid">
+                        {newProducts.map(prod => (
+                            <ProductCard key={prod.id} product={prod} />
+                        ))}
+                    </div>
+                </div>
+            </section>
+
+            {/* Differentials */}
+            <section className="section section-diff">
+                <div className="container">
+                    <h2 className="section-title">Por que escolher a Multimarcas?</h2>
+                    <p className="section-subtitle">Qualidade e estilo em cada peça</p>
+                    <div className="diff-grid">
+                        {differentials.map((diff, i) => (
+                            <div key={i} className="diff-card">
+                                <span className="diff-icon">{diff.icon}</span>
+                                <h3>{diff.title}</h3>
+                                <p>{diff.description}</p>
+                            </div>
+                        ))}
+                    </div>
+                </div>
+            </section>
+
+            {/* Testimonials */}
+            {testimonials.length > 0 && (
+                <section className="section" style={{ background: 'rgba(255,255,255,0.02)' }}>
+                    <div className="container">
+                        <h2 className="section-title">O que dizem nossos clientes</h2>
+                        <p className="section-subtitle">Depoimentos reais de clientes satisfeitos</p>
+                        <div className="testimonials-grid">
+                            {testimonials.map(t => (
+                                <div key={t.id} className="testimonial-card">
+                                    <div className="testimonial-stars">{'⭐'.repeat(t.rating)}</div>
+                                    <p className="testimonial-text">"{t.text}"</p>
+                                    <p className="testimonial-name">{t.name}</p>
+                                </div>
+                            ))}
+                        </div>
+                    </div>
+                </section>
+            )}
+
+            {/* FAQ */}
+            <section className="section">
+                <div className="container">
+                    <h2 className="section-title">Perguntas Frequentes</h2>
+                    <p className="section-subtitle">Tire suas dúvidas</p>
+                    <div className="faq-list">
+                        {faqs.map(faq => (
+                            <FaqItem key={faq.id} faq={faq} />
+                        ))}
+                    </div>
+                </div>
+            </section>
+
+            {/* Instagram CTA */}
+            <section className="section" style={{ textAlign: 'center' }}>
+                <div className="container">
+                    <h2 className="section-title">Siga a Multimarcas no Instagram</h2>
+                    <p className="section-subtitle">Fique por dentro dos lançamentos e tendências</p>
+                    <a href="#" className="btn btn-outline btn-lg" style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
+                        <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="2" y="2" width="20" height="20" rx="5" ry="5"></rect><path d="M16 11.37A4 4 0 1 1 12.63 8 4 4 0 0 1 16 11.37z"></path><line x1="17.5" y1="6.5" x2="17.51" y2="6.5"></line></svg>
+                        @multimarcas
+                    </a>
+                </div>
+            </section>
+
+            {/* WhatsApp CTA */}
+            <section className="section whatsapp-cta">
+                <div className="container" style={{ textAlign: 'center' }}>
+                    <h2 style={{ fontSize: '1.8rem', fontWeight: 800, marginBottom: 12 }}>Precisa de ajuda?</h2>
+                    <p style={{ color: 'var(--gray-400)', marginBottom: 24 }}>Fale conosco pelo WhatsApp. Atendimento rápido e personalizado!</p>
+                    <a href="#" className="btn btn-whatsapp btn-lg">
+                        💬 Falar pelo WhatsApp
+                    </a>
+                </div>
+            </section>
+        </div>
+    );
+}
+
+function ProductCard({ product }) {
+    const discount = product.promo_price
+        ? Math.round((1 - product.promo_price / product.price) * 100)
+        : 0;
+    const price = product.promo_price || product.price;
+
+    return (
+        <Link to={`/produto/${product.id}`} className="product-card">
+            {discount > 0 && <span className="product-discount-badge">-{discount}%</span>}
+            {product.stock === 0 && <span className="product-unavailable-badge">Indisponível</span>}
+            <div className="product-image">
+                {product.images?.[0] ? (
+                    <img src={product.images[0]} alt={product.name} />
+                ) : (
+                    <div className="product-image-placeholder">👔</div>
+                )}
+            </div>
+            <div className="product-info">
+                <p className="product-brand">{product.brand}</p>
+                <h3 className="product-name">{product.name}</h3>
+                <div className="product-pricing">
+                    {product.promo_price && (
+                        <span className="product-original-price">R$ {product.price.toFixed(2)}</span>
+                    )}
+                    <span className="product-price">R$ {price.toFixed(2)}</span>
+                    <span className="product-installments">
+                        ou {Math.min(12, Math.floor(price / 10))}x de R$ {(price / Math.min(12, Math.floor(price / 10))).toFixed(2)}
+                    </span>
+                </div>
+            </div>
+        </Link>
+    );
+}
+
+function FaqItem({ faq }) {
+    const [open, setOpen] = useState(false);
+    return (
+        <div className={`faq-item ${open ? 'open' : ''}`} onClick={() => setOpen(!open)}>
+            <div className="faq-question">
+                <span>{faq.question}</span>
+                <span className="faq-toggle">{open ? '−' : '+'}</span>
+            </div>
+            {open && <div className="faq-answer">{faq.answer}</div>}
+        </div>
+    );
+}

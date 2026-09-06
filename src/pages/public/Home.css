@@ -1,0 +1,558 @@
+/* ===== HOME PAGE ===== */
+.hero {
+    position: relative;
+    height: 480px;
+    overflow: hidden;
+}
+
+.hero-slide {
+    position: absolute;
+    inset: 0;
+    opacity: 0;
+    transition: opacity 0.8s ease;
+    display: flex;
+    align-items: center;
+}
+
+.hero-slide.active {
+    opacity: 1;
+}
+
+.hero-content {
+    position: relative;
+    z-index: 2;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 40px;
+    height: 100%;
+}
+
+.hero-text {
+    max-width: 600px;
+}
+
+.hero-title {
+    font-size: 3rem;
+    font-weight: 900;
+    line-height: 1.1;
+    margin-bottom: 16px;
+    background: linear-gradient(135deg, #fff, #ccc);
+    -webkit-background-clip: text;
+    -webkit-text-fill-color: transparent;
+    background-clip: text;
+}
+
+.hero-subtitle {
+    font-size: 1.15rem;
+    color: var(--gray-300);
+    margin-bottom: 32px;
+    line-height: 1.6;
+}
+
+.hero-dots {
+    position: absolute;
+    bottom: 20px;
+    left: 50%;
+    transform: translateX(-50%);
+    display: flex;
+    gap: 8px;
+    z-index: 2;
+}
+
+.hero-dot {
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    background: rgba(255, 255, 255, 0.3);
+    border: none;
+    cursor: pointer;
+    transition: all var(--transition-fast);
+}
+
+.hero-dot.active {
+    background: var(--red);
+    width: 28px;
+    border-radius: 5px;
+}
+
+/* Quick Actions */
+.quick-grid {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 16px;
+}
+
+.quick-card {
+    background: var(--black-card);
+    border: 1px solid var(--gray-800);
+    border-radius: var(--radius-lg);
+    padding: 28px 20px;
+    text-align: center;
+    transition: all var(--transition-base);
+    text-decoration: none;
+    color: inherit;
+}
+
+.quick-card:hover {
+    border-color: var(--red);
+    transform: translateY(-4px);
+    box-shadow: var(--shadow-glow);
+}
+
+.quick-icon {
+    width: 56px;
+    height: 56px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: var(--radius-lg);
+    font-size: 1.5rem;
+    margin: 0 auto 16px;
+}
+
+.quick-card h3 {
+    font-size: 1rem;
+    font-weight: 700;
+    margin-bottom: 6px;
+}
+
+.quick-card p {
+    font-size: 0.85rem;
+    color: var(--gray-400);
+}
+
+/* Categories */
+.categories-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+    gap: 12px;
+}
+
+.category-card {
+    background: var(--black-card);
+    border: 1px solid var(--gray-800);
+    border-radius: var(--radius-lg);
+    padding: 24px 16px;
+    text-align: center;
+    transition: all var(--transition-base);
+}
+
+.category-card:hover {
+    border-color: var(--red);
+    transform: translateY(-2px);
+}
+
+.category-icon {
+    font-size: 2rem;
+    display: block;
+    margin-bottom: 10px;
+}
+
+.category-name {
+    font-size: 0.88rem;
+    font-weight: 600;
+}
+
+/* Section header with link */
+.section-header-row {
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    margin-bottom: 30px;
+    gap: 16px;
+}
+
+.section-header-row .section-title {
+    margin-bottom: 0;
+}
+
+.section-header-row .section-subtitle {
+    margin-bottom: 0;
+}
+
+/* Products Grid */
+.products-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+    gap: 16px;
+}
+
+.product-card {
+    background: var(--black-card);
+    border: 1px solid var(--gray-800);
+    border-radius: var(--radius-lg);
+    overflow: hidden;
+    transition: all var(--transition-base);
+    position: relative;
+    text-decoration: none;
+    color: inherit;
+    display: block;
+}
+
+.product-card:hover {
+    border-color: var(--gray-600);
+    transform: translateY(-4px);
+    box-shadow: var(--shadow-md);
+}
+
+.product-discount-badge {
+    position: absolute;
+    top: 12px;
+    left: 12px;
+    background: var(--red);
+    color: var(--white);
+    padding: 4px 10px;
+    border-radius: var(--radius-full);
+    font-size: 0.75rem;
+    font-weight: 700;
+    z-index: 1;
+}
+
+.product-unavailable-badge {
+    position: absolute;
+    top: 12px;
+    right: 12px;
+    background: var(--gray-700);
+    color: var(--gray-300);
+    padding: 4px 10px;
+    border-radius: var(--radius-full);
+    font-size: 0.75rem;
+    font-weight: 600;
+    z-index: 1;
+}
+
+.product-image {
+    width: 100%;
+    height: 200px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: rgba(255, 255, 255, 1);
+    /* White bg ensures varying product photos look clean */
+    overflow: hidden;
+    padding: 12px;
+}
+
+.product-image img {
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+    transition: transform var(--transition-slow);
+}
+
+.product-card:hover .product-image img {
+    transform: scale(1.08);
+    /* slightly more scale if it's contained */
+}
+
+.product-image-placeholder {
+    font-size: 4rem;
+    opacity: 0.2;
+}
+
+.product-info {
+    padding: 16px;
+}
+
+.product-brand {
+    font-size: 0.75rem;
+    color: var(--red);
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+    margin-bottom: 4px;
+}
+
+.product-name {
+    font-size: 0.95rem;
+    font-weight: 600;
+    line-height: 1.4;
+    margin-bottom: 10px;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+}
+
+.product-pricing {}
+
+.product-original-price {
+    font-size: 0.82rem;
+    color: var(--gray-500);
+    text-decoration: line-through;
+    display: block;
+}
+
+.product-price {
+    font-size: 1.3rem;
+    font-weight: 800;
+    color: var(--green);
+    display: block;
+}
+
+.product-installments {
+    font-size: 0.78rem;
+    color: var(--gray-500);
+    display: block;
+    margin-top: 2px;
+}
+
+/* Services */
+.services-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+    gap: 16px;
+}
+
+.service-card {
+    background: var(--black-card);
+    border: 1px solid var(--gray-800);
+    border-radius: var(--radius-lg);
+    padding: 28px 20px;
+    text-align: center;
+    transition: all var(--transition-base);
+}
+
+.service-card:hover {
+    border-color: var(--gray-600);
+    transform: translateY(-2px);
+}
+
+.service-icon {
+    font-size: 2.5rem;
+    display: block;
+    margin-bottom: 14px;
+}
+
+.service-title {
+    font-size: 1rem;
+    font-weight: 700;
+    margin-bottom: 8px;
+}
+
+.service-desc {
+    font-size: 0.85rem;
+    color: var(--gray-400);
+}
+
+/* Differentials */
+.section-diff {
+    background: rgba(37, 99, 235, 0.03);
+}
+
+.diff-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+    gap: 20px;
+}
+
+.diff-card {
+    text-align: center;
+    padding: 30px 16px;
+}
+
+.diff-icon {
+    font-size: 2.5rem;
+    display: block;
+    margin-bottom: 14px;
+}
+
+.diff-card h3 {
+    font-size: 1rem;
+    font-weight: 700;
+    margin-bottom: 8px;
+}
+
+.diff-card p {
+    font-size: 0.85rem;
+    color: var(--gray-400);
+}
+
+/* Warranty Banner */
+.warranty-banner {
+    background: linear-gradient(135deg, var(--black-card), rgba(37, 99, 235, 0.08));
+    border: 1px solid var(--gray-800);
+    border-radius: var(--radius-xl);
+    padding: 48px;
+    text-align: center;
+}
+
+.warranty-content h2 {
+    font-size: 1.8rem;
+    margin-bottom: 16px;
+}
+
+.warranty-content p {
+    color: var(--gray-400);
+    max-width: 600px;
+    margin: 0 auto 20px;
+}
+
+/* Testimonials */
+.testimonials-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+    gap: 16px;
+}
+
+.testimonial-card {
+    background: var(--black-card);
+    border: 1px solid var(--gray-800);
+    border-radius: var(--radius-lg);
+    padding: 28px;
+}
+
+.testimonial-stars {
+    margin-bottom: 14px;
+    font-size: 0.9rem;
+}
+
+.testimonial-text {
+    font-size: 0.95rem;
+    color: var(--gray-300);
+    line-height: 1.7;
+    margin-bottom: 16px;
+    font-style: italic;
+}
+
+.testimonial-name {
+    font-weight: 700;
+    font-size: 0.9rem;
+    color: var(--red);
+}
+
+/* FAQ */
+.faq-list {
+    max-width: 700px;
+    margin: 0 auto;
+}
+
+.faq-item {
+    background: var(--black-card);
+    border: 1px solid var(--gray-800);
+    border-radius: var(--radius-md);
+    margin-bottom: 8px;
+    cursor: pointer;
+    transition: all var(--transition-fast);
+}
+
+.faq-item:hover {
+    border-color: var(--gray-600);
+}
+
+.faq-item.open {
+    border-color: var(--red);
+}
+
+.faq-question {
+    padding: 18px 20px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-weight: 600;
+    font-size: 0.95rem;
+    gap: 16px;
+}
+
+.faq-toggle {
+    font-size: 1.3rem;
+    color: var(--red);
+    flex-shrink: 0;
+}
+
+.faq-answer {
+    padding: 0 20px 18px;
+    color: var(--gray-400);
+    font-size: 0.9rem;
+    line-height: 1.7;
+    animation: fadeIn 0.3s ease;
+}
+
+/* Location */
+.location-grid {
+    display: grid;
+    grid-template-columns: 1fr 1.5fr;
+    gap: 40px;
+    align-items: start;
+}
+
+.location-address,
+.location-hours,
+.location-phone {
+    font-size: 1rem;
+    color: var(--gray-300);
+    margin-bottom: 12px;
+    line-height: 1.6;
+}
+
+/* WhatsApp CTA */
+.whatsapp-cta {
+    background: linear-gradient(135deg, rgba(37, 211, 102, 0.05), transparent);
+}
+
+/* Section Promo */
+.section-promo {
+    background: linear-gradient(135deg, rgba(37, 99, 235, 0.03), transparent);
+}
+
+@media (max-width: 768px) {
+    .hero {
+        height: 400px;
+    }
+
+    .hero-title {
+        font-size: 2rem;
+    }
+
+    .hero-subtitle {
+        font-size: 1rem;
+    }
+
+    .quick-grid {
+        grid-template-columns: repeat(2, 1fr);
+        gap: 10px;
+    }
+
+    .quick-card {
+        padding: 20px 14px;
+    }
+
+    .quick-card h3 {
+        font-size: 0.88rem;
+    }
+
+    .products-grid {
+        grid-template-columns: repeat(2, 1fr);
+        gap: 10px;
+    }
+
+    .product-image {
+        height: 150px;
+    }
+
+    .product-name {
+        font-size: 0.85rem;
+    }
+
+    .product-price {
+        font-size: 1.1rem;
+    }
+
+    .services-grid {
+        grid-template-columns: repeat(2, 1fr);
+    }
+
+    .location-grid {
+        grid-template-columns: 1fr;
+    }
+
+    .warranty-banner {
+        padding: 32px 20px;
+    }
+
+    .section-header-row {
+        flex-direction: column;
+        align-items: flex-start;
+    }
+}
