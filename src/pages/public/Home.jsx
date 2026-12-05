@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import { Link } from 'react-router-dom';
 import db from '../../database/db';
 import {
@@ -6,6 +6,11 @@ import {
     buildWhatsAppUrl,
     buildInstagramUrl
 } from '../../utils/companySettings';
+import {
+    loadEnrichedBanners,
+    expandBannerSlides,
+    parseVideoSource
+} from '../../utils/bannerMedia';
 import './Home.css';
 
 export default function Home() {
@@ -19,22 +24,28 @@ export default function Home() {
     const [faqs, setFaqs] = useState([]);
     const [settings, setSettings] = useState(DEFAULT_COMPANY_SETTINGS);
     const [currentBanner, setCurrentBanner] = useState(0);
+    const [heroPaused, setHeroPaused] = useState(false);
+
+    const slides = useMemo(() => expandBannerSlides(banners), [banners]);
+    const activeIndex = slides.length > 0 ? currentBanner % slides.length : 0;
+    const currentSlide = slides[activeIndex] || null;
+    const rotationMs = Math.min(30, Math.max(2, Number(currentSlide?.rotation_seconds) || 5)) * 1000;
 
     useEffect(() => {
         loadData();
     }, []);
 
     useEffect(() => {
-        if (banners.length <= 1) return;
+        if (slides.length <= 1 || heroPaused) return;
         const interval = setInterval(() => {
-            setCurrentBanner(prev => (prev + 1) % banners.length);
-        }, 5000);
+            setCurrentBanner(prev => (prev + 1) % slides.length);
+        }, rotationMs);
         return () => clearInterval(interval);
-    }, [banners]);
+    }, [slides.length, heroPaused, rotationMs]);
 
     async function loadData() {
         const [bnrs, cats, prods, diffContent, tests, faqItems, sett] = await Promise.all([
-            db.query('banners', b => b.active),
+            loadEnrichedBanners({ activeOnly: true }),
             db.query('categories', c => c.active),
             db.query('products', p => p.active),
             db.getById('site_content', 'differentials'),
@@ -42,7 +53,8 @@ export default function Home() {
             db.query('faq', f => f.active),
             db.getById('site_settings', 'company')
         ]);
-        setBanners(bnrs.sort((a, b) => a.order - b.order));
+        setBanners(bnrs);
+        setCurrentBanner(0);
         setCategories(cats.filter(c => c.featured).sort((a, b) => a.order - b.order));
         setPromoProducts(prods.filter(p => p.promo_price && p.stock > 0).slice(0, 8));
         setBestSellers([...prods].sort((a, b) => (b.sales_count || 0) - (a.sales_count || 0)).slice(0, 8));
@@ -74,39 +86,110 @@ export default function Home() {
     return (
         <div className="home">
             {/* Hero Banner */}
-            <section className="hero">
-                {banners.map((banner, i) => (
-                    <div
-                        key={banner.id}
-                        className={`hero-slide ${i === currentBanner ? 'active' : ''}`}
-                        style={{
-                            background: banner.image_url
-                                ? `linear-gradient(rgba(10,10,10,0.65), rgba(10,10,10,0.75)), url(${banner.image_url}) center/cover no-repeat`
-                                : (banner.bg_color || '#0a0a0a')
-                        }}
-                    >
-                        <div className="container hero-content">
-                            <div className="hero-text">
-                                <h1 className="hero-title">{banner.title}</h1>
-                                <p className="hero-subtitle">{banner.subtitle}</p>
-                                {banner.cta_text && (
-                                    <Link to={banner.cta_link || '/loja'} className="btn btn-primary btn-lg">
-                                        {banner.cta_text} →
-                                    </Link>
-                                )}
+            <section
+                className="hero"
+                onMouseEnter={() => setHeroPaused(true)}
+                onMouseLeave={() => setHeroPaused(false)}
+            >
+                {slides.map((slide, i) => {
+                    const isActive = i === activeIndex;
+                    const videoSpec = slide.slideKind === 'video' && slide.slideVideo
+                        ? parseVideoSource(slide.slideVideo, {
+                            autoplay: slide.video_autoplay !== false,
+                            muted: slide.video_muted !== false,
+                            loop: slide.video_loop !== false
+                        })
+                        : null;
+
+                    return (
+                        <div
+                            key={slide.slideKey || slide.id || i}
+                            className={`hero-slide ${isActive ? 'active' : ''}`}
+                            aria-hidden={!isActive}
+                            style={{ background: slide.bg_color || '#0a0a0a' }}
+                        >
+                            {slide.slideKind === 'image' && slide.slideImage && (
+                                <img
+                                    src={slide.slideImage}
+                                    alt={slide.title || 'Banner RPM Multimarca'}
+                                    className="hero-media-bg"
+                                    style={{ objectFit: slide.image_fit || 'cover' }}
+                                />
+                            )}
+
+                            {videoSpec && isActive && (
+                                videoSpec.kind === 'iframe' ? (
+                                    <iframe
+                                        src={videoSpec.src}
+                                        title={slide.title || 'Vídeo em destaque'}
+                                        className="hero-media-bg hero-media-iframe"
+                                        allow="autoplay; encrypted-media; picture-in-picture"
+                                        allowFullScreen
+                                    />
+                                ) : (
+                                    <video
+                                        key={videoSpec.src}
+                                        src={videoSpec.src}
+                                        poster={slide.slideImage || undefined}
+                                        autoPlay={slide.video_autoplay !== false}
+                                        muted={slide.video_muted !== false}
+                                        loop={slide.video_loop !== false}
+                                        playsInline
+                                        controls={!slide.video_autoplay}
+                                        className="hero-media-bg"
+                                        style={{ objectFit: slide.image_fit || 'cover' }}
+                                    />
+                                )
+                            )}
+
+                            {(slide.slideImage || videoSpec) && <div className="hero-media-overlay" />}
+
+                            <div className="container hero-content">
+                                <div className="hero-text">
+                                    <h1 className="hero-title">{slide.title}</h1>
+                                    <p className="hero-subtitle">{slide.subtitle}</p>
+                                    {slide.cta_text && (
+                                        <Link to={slide.cta_link || '/loja'} className="btn btn-primary btn-lg">
+                                            {slide.cta_text} →
+                                        </Link>
+                                    )}
+                                </div>
                             </div>
                         </div>
-                    </div>
-                ))}
-                <div className="hero-dots">
-                    {banners.map((_, i) => (
+                    );
+                })}
+
+                {slides.length > 1 && (
+                    <>
                         <button
-                            key={i}
-                            className={`hero-dot ${i === currentBanner ? 'active' : ''}`}
-                            onClick={() => setCurrentBanner(i)}
-                        />
-                    ))}
-                </div>
+                            type="button"
+                            className="hero-arrow hero-arrow-prev"
+                            aria-label="Banner anterior"
+                            onClick={() => setCurrentBanner(prev => (prev - 1 + slides.length) % slides.length)}
+                        >
+                            ‹
+                        </button>
+                        <button
+                            type="button"
+                            className="hero-arrow hero-arrow-next"
+                            aria-label="Próximo banner"
+                            onClick={() => setCurrentBanner(prev => (prev + 1) % slides.length)}
+                        >
+                            ›
+                        </button>
+                        <div className="hero-dots">
+                            {slides.map((_, i) => (
+                                <button
+                                    key={i}
+                                    type="button"
+                                    aria-label={`Ir para slide ${i + 1}`}
+                                    className={`hero-dot ${i === activeIndex ? 'active' : ''}`}
+                                    onClick={() => setCurrentBanner(i)}
+                                />
+                            ))}
+                        </div>
+                    </>
+                )}
             </section>
 
             {/* Quick Actions */}

@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 import db from '../../database/db';
 import { useAuth } from '../../contexts/AuthContext';
 import { useToast } from '../../contexts/ToastContext';
+import { formatPaymentMethodLabel } from '../../utils/paymentConfig';
 
 const statusLabels = {
     pending_payment: { l: 'Aguardando Pagamento', c: 'yellow' }, payment_analysis: { l: 'Em Análise', c: 'blue' },
@@ -118,7 +119,7 @@ export default function AdminOrders() {
                                     <td style={{ fontSize: '0.88rem' }}>{o.customer_name}</td>
                                     <td style={{ fontSize: '0.85rem', color: 'var(--gray-400)' }}>{new Date(o.created_at).toLocaleDateString('pt-BR')}</td>
                                     <td style={{ fontWeight: 700 }}>R$ {o.total?.toFixed(2)}</td>
-                                    <td style={{ fontSize: '0.85rem' }}>{o.payment_method === 'pix' ? '📱 Pix' : o.payment_method === 'credit_card' ? '💳 Crédito' : o.payment_method === 'cash' ? '💵 Dinheiro' : o.payment_method}</td>
+                                    <td style={{ fontSize: '0.85rem' }}>{formatPaymentMethodLabel(o.payment_method)}</td>
                                     <td><span className={`badge badge-${st.c}`}>{st.l}</span></td>
                                     <td>
                                         <div style={{ display: 'flex', gap: 4 }}>
@@ -149,7 +150,7 @@ export default function AdminOrders() {
                                 <div><span style={{ color: 'var(--gray-500)' }}>Telefone:</span> {selected.customer_phone}</div>
                                 <div><span style={{ color: 'var(--gray-500)' }}>Canal:</span> {selected.channel === 'pos' ? 'Balcão' : 'Site'}</div>
                                 <div><span style={{ color: 'var(--gray-500)' }}>Entrega:</span> {selected.delivery_type === 'pickup' ? 'Retirada' : 'Entrega'}</div>
-                                <div><span style={{ color: 'var(--gray-500)' }}>Pagamento:</span> {selected.payment_method}</div>
+                                <div><span style={{ color: 'var(--gray-500)' }}>Pagamento:</span> {formatPaymentMethodLabel(selected.payment_method)}</div>
                             </div>
                             <h4 style={{ fontWeight: 700, marginBottom: 12 }}>Itens</h4>
                             {selected.items?.map((item, i) => (

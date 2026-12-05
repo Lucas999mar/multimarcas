@@ -1,10 +1,15 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import db from '../../database/db';
 import { useCart } from '../../contexts/CartContext';
 import { useAuth } from '../../contexts/AuthContext';
 import { useToast } from '../../contexts/ToastContext';
 import { fetchCompanySettings } from '../../utils/companySettings';
+import {
+    loadPaymentConfiguration,
+    buildConfiguredPaymentOptions,
+    calculateConfiguredPaymentAmounts
+} from '../../utils/paymentConfig';
 
 export default function Checkout() {
     const { items, subtotal, discount, coupon, total, clearCart } = useCart();
@@ -13,6 +18,8 @@ export default function Checkout() {
     const navigate = useNavigate();
     const [loading, setLoading] = useState(false);
     const [settings, setSettings] = useState({});
+    const [paymentConfig, setPaymentConfig] = useState(null);
+    const [installments, setInstallments] = useState(1);
     const [step, setStep] = useState(1);
     const [form, setForm] = useState({
         name: user?.name || '', email: user?.email || '', phone: user?.phone || '',
@@ -23,7 +30,7 @@ export default function Checkout() {
 
     useEffect(() => {
         if (items.length === 0) navigate('/carrinho');
-        fetchCompanySettings().then(s => {
+        Promise.all([fetchCompanySettings(), loadPaymentConfiguration()]).then(([s, pCfg]) => {
             const sett = { ...(s || {}) };
             // Provide sensible fallback regions if not configured in the admin dashboard yet
             if (!sett.delivery_regions || sett.delivery_regions.length === 0) {
@@ -36,6 +43,15 @@ export default function Checkout() {
                 ];
             }
             setSettings(sett);
+            setPaymentConfig(pCfg);
+            if (pCfg?.infinity_pay?.active) {
+                setForm(f => ({
+                    ...f,
+                    payment_method: pCfg.infinity_pay.pix_enabled
+                        ? 'infinitepay_pix'
+                        : (pCfg.infinity_pay.credit_enabled ? 'infinitepay_credit' : f.payment_method)
+                }));
+            }
         });
         if (user) setForm(f => ({ ...f, name: user.name || '', email: user.email || '', phone: user.phone || '' }));
     }, []);
@@ -76,7 +92,23 @@ export default function Checkout() {
 
     const deliveryFee = form.delivery_type === 'pickup' ? 0 :
         (settings.delivery_regions?.find(r => r.name === form.delivery_region)?.price || 0);
-    const grandTotal = total + deliveryFee;
+    const baseGrandTotal = total + deliveryFee;
+
+    const paymentOptions = useMemo(
+        () => buildConfiguredPaymentOptions(paymentConfig, { includeCash: false }),
+        [paymentConfig]
+    );
+
+    const paymentSummary = useMemo(
+        () => calculateConfiguredPaymentAmounts({
+            baseTotal: baseGrandTotal,
+            paymentMethod: form.payment_method,
+            installments,
+            paymentConfig
+        }),
+        [baseGrandTotal, form.payment_method, installments, paymentConfig]
+    );
+    const grandTotal = paymentSummary.finalTotal;
 
     async function handleSubmit(e) {
         e.preventDefault();
@@ -119,7 +151,7 @@ export default function Checkout() {
                 customer_email: normalizedEmail,
                 customer_phone: form.phone,
                 subtotal,
-                discount,
+                discount: Number(((Number(discount) || 0) + paymentSummary.discountAmount).toFixed(2)),
                 shipping_cost: deliveryFee,
                 coupon_code: coupon?.code || null,
                 delivery_type: form.delivery_type,
@@ -137,7 +169,13 @@ export default function Checkout() {
                 status: 'pending_payment',
                 payment_status: 'pending',
                 channel: 'site',
-                history: [{ action: 'Pedido criado', date: new Date().toISOString(), by: 'sistema' }]
+                history: [{
+                    action: 'Pedido criado',
+                    date: new Date().toISOString(),
+                    by: 'sistema',
+                    installments: paymentSummary.installments,
+                    gateway: form.payment_method.startsWith('infinitepay') ? 'infinitepay' : 'store'
+                }]
             });
 
             // Save order items & deduct stock cleanly
@@ -280,15 +318,51 @@ export default function Checkout() {
                             <h3 style={{ fontWeight: 700, marginBottom: 20 }}>💳 Pagamento</h3>
                             <div className="form-group">
                                 <label className="form-label">Forma de Pagamento</label>
-                                <select className="form-select" value={form.payment_method} onChange={e => updateForm('payment_method', e.target.value)}>
-                                    <option value="pix">📱 Pix (5% de desconto)</option>
-                                    <option value="credit_card">💳 Cartão de Crédito</option>
-                                    <option value="debit_card">💳 Cartão de Débito</option>
+                                <select
+                                    className="form-select"
+                                    value={form.payment_method}
+                                    onChange={e => {
+                                        updateForm('payment_method', e.target.value);
+                                        if (e.target.value !== 'infinitepay_credit') setInstallments(1);
+                                    }}
+                                >
+                                    {paymentOptions.map(opt => (
+                                        <option key={opt.id} value={opt.id}>{opt.label}</option>
+                                    ))}
                                 </select>
                             </div>
-                            {form.payment_method === 'pix' && (
+                            {form.payment_method === 'infinitepay_credit' && (
+                                <div className="form-group">
+                                    <label className="form-label">Parcelamento InfinitePay Crédito</label>
+                                    <select className="form-select" value={installments} onChange={e => setInstallments(parseInt(e.target.value, 10) || 1)}>
+                                        {Array.from({ length: paymentConfig?.infinity_pay?.max_installments || 12 }, (_, i) => i + 1).map(n => {
+                                            const calc = calculateConfiguredPaymentAmounts({
+                                                baseTotal: baseGrandTotal,
+                                                paymentMethod: 'infinitepay_credit',
+                                                installments: n,
+                                                paymentConfig
+                                            });
+                                            return (
+                                                <option key={n} value={n}>
+                                                    {n}x de R$ {calc.installmentValue.toFixed(2)} {calc.feePercent > 0 ? `(Total R$ ${calc.finalTotal.toFixed(2)})` : 'sem juros'}
+                                                </option>
+                                            );
+                                        })}
+                                    </select>
+                                </div>
+                            )}
+                            {(form.payment_method === 'pix' || form.payment_method === 'infinitepay_pix') && (
                                 <div style={{ padding: 16, background: 'rgba(34,197,94,0.08)', borderRadius: 'var(--radius-md)', border: '1px solid rgba(34,197,94,0.2)' }}>
-                                    <p style={{ fontSize: '0.88rem', color: 'var(--gray-400)' }}>O código Pix será gerado após a confirmação do pedido.</p>
+                                    <p style={{ fontSize: '0.88rem', color: 'var(--gray-300)', margin: 0 }}>
+                                        O QR Code Pix e link de pagamento sincronizados com a conta da loja serão gerados após a confirmação do pedido.
+                                    </p>
+                                </div>
+                            )}
+                            {form.payment_method === 'infinitepay_credit' && (
+                                <div style={{ padding: 16, background: 'rgba(37,99,235,0.08)', borderRadius: 'var(--radius-md)', border: '1px solid rgba(59,130,246,0.25)' }}>
+                                    <p style={{ fontSize: '0.88rem', color: 'var(--gray-300)', margin: 0 }}>
+                                        Após confirmar, você receberá o link seguro InfinitePay para pagar no cartão de crédito em até {paymentConfig?.infinity_pay?.max_installments || 12}x.
+                                    </p>
                                 </div>
                             )}
                         </div>
@@ -316,9 +390,16 @@ export default function Checkout() {
                             ))}
                             <div style={{ marginTop: 16 }}>
                                 <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 6, fontSize: '0.9rem' }}><span style={{ color: 'var(--gray-400)' }}>Subtotal</span><span>R$ {subtotal.toFixed(2)}</span></div>
-                                {discount > 0 && <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 6, fontSize: '0.9rem' }}><span style={{ color: 'var(--green)' }}>Desconto</span><span style={{ color: 'var(--green)' }}>-R$ {discount.toFixed(2)}</span></div>}
+                                {discount > 0 && <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 6, fontSize: '0.9rem' }}><span style={{ color: 'var(--green)' }}>Desconto Cupom</span><span style={{ color: 'var(--green)' }}>-R$ {discount.toFixed(2)}</span></div>}
+                                {paymentSummary.discountAmount > 0 && <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 6, fontSize: '0.9rem' }}><span style={{ color: 'var(--green)' }}>Desconto Pix ({paymentSummary.discountPercent}%)</span><span style={{ color: 'var(--green)' }}>-R$ {paymentSummary.discountAmount.toFixed(2)}</span></div>}
+                                {paymentSummary.feeAmount > 0 && <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 6, fontSize: '0.9rem' }}><span style={{ color: 'var(--yellow)' }}>Taxa Crédito ({paymentSummary.feePercent}%)</span><span style={{ color: 'var(--yellow)' }}>+R$ {paymentSummary.feeAmount.toFixed(2)}</span></div>}
                                 <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 6, fontSize: '0.9rem' }}><span style={{ color: 'var(--gray-400)' }}>Frete</span><span>{deliveryFee === 0 ? <span style={{ color: 'var(--green)' }}>Grátis</span> : `R$ ${deliveryFee.toFixed(2)}`}</span></div>
                                 <div style={{ display: 'flex', justifyContent: 'space-between', paddingTop: 12, borderTop: '1px solid var(--gray-800)', fontWeight: 800, fontSize: '1.15rem' }}><span>Total</span><span style={{ color: 'var(--green)' }}>R$ {grandTotal.toFixed(2)}</span></div>
+                                {form.payment_method === 'infinitepay_credit' && paymentSummary.installments > 1 && (
+                                    <div style={{ textAlign: 'right', fontSize: '0.82rem', color: 'var(--gray-400)', marginTop: 4 }}>
+                                        {paymentSummary.installments}x de R$ {paymentSummary.installmentValue.toFixed(2)}
+                                    </div>
+                                )}
                             </div>
                             <button type="submit" className="btn btn-primary btn-full btn-lg" style={{ marginTop: 20 }} disabled={loading}>
                                 {loading ? 'Processando...' : `Confirmar Pedido – R$ ${grandTotal.toFixed(2)}`}
