@@ -28,6 +28,11 @@ export default async function handler(req, res) {
             webhook_url = ''
         } = req.body || {};
 
+        if (!Array.isArray(items) || items.length === 0) {
+            res.status(400).json({ error: 'Lista de itens inválida para gerar link InfinitePay.' });
+            return;
+        }
+
         const serverCfg = await getInfinitePayServerConfig();
         const apiKey = serverCfg.apiKey || String(clientApiKey || '').trim();
         const handle = cleanHandle(serverCfg.handle || clientHandle || '');

@@ -122,10 +122,14 @@ export async function callInfinitePayCreateLink({
     const cleanApiKey = String(apiKey || '').trim();
     const cleanedHandle = cleanHandle(handle);
     if (!cleanedHandle && !cleanApiKey) {
-        throw new Error('Configure o Handle (InfiniteTag) ou a API Key da InfinitePay nas integrações.');
+        const err = new Error('Configure o Handle (InfiniteTag) ou a API Key da InfinitePay nas integrações.');
+        err.statusCode = 400;
+        throw err;
     }
     if (!Array.isArray(items) || items.length === 0) {
-        throw new Error('Lista de itens inválida para gerar link InfinitePay.');
+        const err = new Error('Lista de itens inválida para gerar link InfinitePay.');
+        err.statusCode = 400;
+        throw err;
     }
 
     const payload = {
