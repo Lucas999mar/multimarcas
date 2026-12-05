@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react';
 import db, { supabase } from '../../database/db';
+import { useAuth } from '../../contexts/AuthContext';
 import { useToast } from '../../contexts/ToastContext';
 
 export default function AdminProducts() {
@@ -8,6 +9,7 @@ export default function AdminProducts() {
     const [showForm, setShowForm] = useState(false);
     const [editing, setEditing] = useState(null);
     const [search, setSearch] = useState('');
+    const { user } = useAuth();
     const toast = useToast();
 
     const [uploading, setUploading] = useState(false);
@@ -72,7 +74,15 @@ export default function AdminProducts() {
         if (!editing.name) { toast.error('Nome é obrigatório'); return; }
 
         try {
-            const slug = editing.name.toLowerCase().replace(/[^a-z0-9]+/g, '-');
+            const baseSlug = editing.name
+                .normalize('NFD')
+                .replace(/[\u0300-\u036f]/g, '')
+                .toLowerCase()
+                .replace(/[^a-z0-9]+/g, '-')
+                .replace(/^-|-$/g, '') || `prod-${Date.now()}`;
+            const slug = editing.id
+                ? (editing.slug || baseSlug)
+                : (products.some(p => p.slug === baseSlug) ? `${baseSlug}-${Date.now().toString(36)}` : baseSlug);
             const finalImages = editing.image_url ? [editing.image_url] : editing.images;
 
             const data = {
@@ -82,8 +92,8 @@ export default function AdminProducts() {
                 category_id: editing.category_id || null,
                 price: parseFloat(editing.price) || 0,
                 cost: parseFloat(editing.cost) || 0,
-                stock: parseInt(editing.stock) || 0,
-                min_stock: parseInt(editing.min_stock) || 5,
+                stock: parseInt(editing.stock, 10) || 0,
+                min_stock: parseInt(editing.min_stock, 10) || 5,
                 promo_price: editing.promo_price ? parseFloat(editing.promo_price) : null
             };
 
@@ -97,11 +107,11 @@ export default function AdminProducts() {
                 return;
             }
 
-            await db.put('products', data);
+            const savedProduct = await db.put('products', data);
 
             try {
-                await db.put('audit_log', { user_id: 'admin', action: editing.id ? 'product_updated' : 'product_created', entity_type: 'product', entity_id: data.id || 'new', details: `Produto: ${data.name}` });
-            } catch (e) { }
+                await db.put('audit_log', { user_id: user?.id || null, action: editing.id ? 'product_updated' : 'product_created', entity_type: 'product', entity_id: String(savedProduct?.id || data.id || 'new'), details: `Produto: ${data.name}` });
+            } catch { /* ignore audit error */ }
 
             toast.success(editing.id ? 'Produto atualizado!' : 'Produto criado!');
             setShowForm(false);

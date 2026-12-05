@@ -31,9 +31,21 @@ export default function Register() {
     return (
         <div className="container" style={{ maxWidth: 500, padding: '60px 20px' }}>
             <div style={{ textAlign: 'center', marginBottom: 40 }}>
-                <div style={{ fontSize: '3rem', marginBottom: 16 }}>✨</div>
+                <img
+                    src="/images/logo-rpm.png"
+                    alt="RPM Multimarca"
+                    style={{
+                        width: 80,
+                        height: 80,
+                        borderRadius: '50%',
+                        objectFit: 'cover',
+                        margin: '0 auto 16px',
+                        border: '2px solid rgba(5, 252, 255, 0.35)',
+                        boxShadow: '0 0 24px rgba(5, 252, 255, 0.2)'
+                    }}
+                />
                 <h1 style={{ fontSize: '1.8rem', fontWeight: 800 }}>Criar Conta</h1>
-                <p style={{ color: 'var(--gray-400)', marginTop: 8 }}>Cadastre-se na HitCell Macaé</p>
+                <p style={{ color: 'var(--gray-400)', marginTop: 8 }}>Cadastre-se na RPM Multimarca</p>
             </div>
 
             <form onSubmit={handleSubmit} className="card" style={{ padding: 32 }}>

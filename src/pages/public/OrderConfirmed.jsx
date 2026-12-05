@@ -1,11 +1,16 @@
 import { useState, useEffect } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import db from '../../database/db';
+import { DEFAULT_COMPANY_SETTINGS, fetchCompanySettings, buildWhatsAppUrl } from '../../utils/companySettings';
 
 export default function OrderConfirmed() {
     const { id } = useParams();
     const [order, setOrder] = useState(null);
-    useEffect(() => { db.getById('orders', id).then(setOrder); }, [id]);
+    const [settings, setSettings] = useState(DEFAULT_COMPANY_SETTINGS);
+    useEffect(() => {
+        db.getById('orders', id).then(setOrder);
+        fetchCompanySettings().then(setSettings);
+    }, [id]);
 
     if (!order) return <div className="page-loader"><div className="loader"></div></div>;
 
@@ -50,9 +55,11 @@ export default function OrderConfirmed() {
 
             <div style={{ display: 'flex', gap: 12, justifyContent: 'center', flexWrap: 'wrap' }}>
                 <Link to="/loja" className="btn btn-primary">Continuar Comprando</Link>
-                <a href={`https://wa.me/5522999737366?text=${encodeURIComponent(`Olá! Fiz o pedido ${order.number} e gostaria de mais informações.`)}`} target="_blank" rel="noopener noreferrer" className="btn btn-whatsapp">
-                    💬 WhatsApp
-                </a>
+                {buildWhatsAppUrl(settings, `Olá! Fiz o pedido ${order.number} e gostaria de mais informações.`) && (
+                    <a href={buildWhatsAppUrl(settings, `Olá! Fiz o pedido ${order.number} e gostaria de mais informações.`)} target="_blank" rel="noopener noreferrer" className="btn btn-whatsapp">
+                        💬 WhatsApp
+                    </a>
+                )}
             </div>
 
             <p style={{ marginTop: 24, fontSize: '0.85rem', color: 'var(--gray-500)' }}>

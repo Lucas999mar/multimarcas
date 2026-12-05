@@ -1,5 +1,5 @@
 -- =====================================================================================
--- SCHEMA DE BANCO DE DADOS: HITCELL MACAÉ
+-- SCHEMA DE BANCO DE DADOS: MULTIMARCAS
 -- PLATAFORMA: SUPABASE / POSTGRESQL
 -- DESCRIÇÃO: Estrutura relacional completa baseada no IndexedDB da aplicação
 -- =====================================================================================

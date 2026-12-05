@@ -12,12 +12,22 @@
 }
 
 .footer-logo {
-    font-size: 1.8rem;
+    font-size: 1.65rem;
     font-weight: 900;
     margin-bottom: 16px;
     display: flex;
-    align-items: baseline;
-    gap: 8px;
+    align-items: center;
+    gap: 12px;
+}
+
+.footer-logo-img {
+    width: 52px;
+    height: 52px;
+    border-radius: 50%;
+    object-fit: cover;
+    border: 1.5px solid rgba(5, 252, 255, 0.35);
+    box-shadow: 0 0 14px rgba(5, 252, 255, 0.18);
+    flex-shrink: 0;
 }
 
 .footer-logo-sub {

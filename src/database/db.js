@@ -3,15 +3,31 @@ import { createClient } from '@supabase/supabase-js';
 const supabaseUrl = import.meta.env.VITE_SUPABASE_URL;
 const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY;
 
-export const supabase = createClient(supabaseUrl, supabaseAnonKey);
+export const isSupabaseConfigured =
+    typeof supabaseUrl === 'string' &&
+    supabaseUrl.startsWith('http') &&
+    typeof supabaseAnonKey === 'string' &&
+    supabaseAnonKey.length > 20;
+
+export const supabase = isSupabaseConfigured
+    ? createClient(supabaseUrl, supabaseAnonKey)
+    : null;
+
+function requireClient() {
+    if (!supabase) {
+        throw new Error('Banco de dados Supabase não configurado neste ambiente (VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY).');
+    }
+    return supabase;
+}
 
 const db = {
     // Chamada inicial (Mock para manter compatibilidade com o código anterior)
     init: async () => {
-        return true;
+        return isSupabaseConfigured;
     },
 
     getAll: async (table) => {
+        if (!supabase) return [];
         const { data, error } = await supabase.from(table).select('*');
         if (error) {
             console.error(`DB Error [getAll ${table}]:`, error);
@@ -25,6 +41,7 @@ const db = {
     },
 
     getById: async (table, id) => {
+        if (!supabase || !id) return null;
         const { data, error } = await supabase.from(table).select('*').eq('id', id).maybeSingle();
         if (error) {
             console.error(`DB Error [getById ${table}]:`, error);
@@ -34,23 +51,23 @@ const db = {
     },
 
     put: async (table, payload) => {
-        // Como os antigos dados vinham com ID e os novos precisam gerar UUID ou não enviar o campo ID, trataremos a lógica
-        let safePayload = { ...payload };
+        const client = requireClient();
+        const safePayload = { ...payload };
 
         if (!safePayload.id) {
-            // Inserção nova (Supabase gera o UUID)
-            const { data, error } = await supabase.from(table).insert([safePayload]).select().single();
+            delete safePayload.id;
+            const { data, error } = await client.from(table).insert([safePayload]).select().single();
             if (error) throw error;
             return data;
         } else {
-            // Atualização (Upsert)
-            const { data, error } = await supabase.from(table).upsert(safePayload).select().single();
+            const { data, error } = await client.from(table).upsert(safePayload).select().single();
             if (error) throw error;
             return data;
         }
     },
 
     delete: async (table, id) => {
+        if (!supabase) return false;
         const { error } = await supabase.from(table).delete().eq('id', id);
         if (error) {
             console.error(`DB Error [delete ${table}]:`, error);
@@ -60,9 +77,7 @@ const db = {
     },
 
     query: async (table, filterFn) => {
-        // Para manter 100% de compatibilidade com os filtros JS originais (ex: db.query('prod', p => p.active))
-        // baixamos todos os registros de uma tabela e filtramos in-memory na ponta. 
-        // OBS: Em uma escala massiva, esse método precisará ser otimizado pra ".eq()" e consultas server-side próprias.
+        if (!supabase) return [];
         const { data, error } = await supabase.from(table).select('*');
         if (error) {
             console.error(`DB Error [query ${table}]:`, error);

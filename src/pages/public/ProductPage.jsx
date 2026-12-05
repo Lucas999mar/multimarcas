@@ -4,6 +4,7 @@ import db from '../../database/db';
 import { useCart } from '../../contexts/CartContext';
 import { useAuth } from '../../contexts/AuthContext';
 import { useToast } from '../../contexts/ToastContext';
+import { DEFAULT_COMPANY_SETTINGS, fetchCompanySettings, buildWhatsAppUrl } from '../../utils/companySettings';
 
 export default function ProductPage() {
     const { id } = useParams();
@@ -13,12 +14,29 @@ export default function ProductPage() {
     const [selectedColor, setSelectedColor] = useState('');
     const [quantity, setQuantity] = useState(1);
     const [loading, setLoading] = useState(true);
+    const [isFavorite, setIsFavorite] = useState(false);
+    const [settings, setSettings] = useState(DEFAULT_COMPANY_SETTINGS);
     const { addItem } = useCart();
     const { isLoggedIn, user } = useAuth();
     const toast = useToast();
     const navigate = useNavigate();
 
+    useEffect(() => {
+        fetchCompanySettings().then(setSettings);
+    }, []);
+
     useEffect(() => { loadProduct(); }, [id]);
+
+    useEffect(() => {
+        if (user?.id && product?.id) {
+            try {
+                const favs = JSON.parse(localStorage.getItem(`rpm_favorites_${user.id}`) || '[]');
+                setIsFavorite(favs.includes(product.id));
+            } catch {
+                setIsFavorite(false);
+            }
+        }
+    }, [user, product]);
 
     async function loadProduct() {
         setLoading(true);
@@ -49,14 +67,20 @@ export default function ProductPage() {
         } catch (err) { toast.error(err.message); }
     }
 
-    async function handleFavorite() {
-        if (!isLoggedIn) { toast.warning('Faça login para favoritar'); return; }
-        const existing = await db.query('favorites', f => f.user_id === user.id && f.product_id === product.id);
-        if (existing.length > 0) {
-            await db.delete('favorites', existing[0].id);
+    function handleFavorite() {
+        if (!isLoggedIn || !user?.id) { toast.warning('Faça login para favoritar'); return; }
+        const storageKey = `rpm_favorites_${user.id}`;
+        let favs = [];
+        try { favs = JSON.parse(localStorage.getItem(storageKey) || '[]'); } catch { favs = []; }
+        if (favs.includes(product.id)) {
+            favs = favs.filter(pid => pid !== product.id);
+            localStorage.setItem(storageKey, JSON.stringify(favs));
+            setIsFavorite(false);
             toast.info('Removido dos favoritos');
         } else {
-            await db.put('favorites', { user_id: user.id, product_id: product.id });
+            favs = [...favs, product.id];
+            localStorage.setItem(storageKey, JSON.stringify(favs));
+            setIsFavorite(true);
             toast.success('Adicionado aos favoritos!');
         }
     }
@@ -86,7 +110,7 @@ export default function ProductPage() {
                         {product.images?.[0] ? (
                             <img src={product.images[0]} alt={product.name} style={{ maxWidth: '100%', maxHeight: '100%', objectFit: 'contain' }} />
                         ) : (
-                            <div style={{ fontSize: '8rem', opacity: 0.15 }}>📱</div>
+                            <div style={{ fontSize: '8rem', opacity: 0.15 }}>👔</div>
                         )}
                     </div>
                 </div>
@@ -146,10 +170,14 @@ export default function ProductPage() {
                         </button>
                     </div>
                     <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
-                        <a href={`https://wa.me/5522999737366?text=${encodeURIComponent(`Olá! Tenho interesse no produto: ${product.name}`)}`} target="_blank" rel="noopener noreferrer" className="btn btn-whatsapp btn-sm">
-                            💬 Falar pelo WhatsApp
-                        </a>
-                        <button className="btn btn-ghost btn-sm" onClick={handleFavorite}>❤️ Favoritar</button>
+                        {buildWhatsAppUrl(settings, `Olá! Tenho interesse no produto: ${product.name}`) && (
+                            <a href={buildWhatsAppUrl(settings, `Olá! Tenho interesse no produto: ${product.name}`)} target="_blank" rel="noopener noreferrer" className="btn btn-whatsapp btn-sm">
+                                💬 Falar pelo WhatsApp
+                            </a>
+                        )}
+                        <button className="btn btn-ghost btn-sm" onClick={handleFavorite}>
+                            {isFavorite ? '❤️ Favoritado' : '🤍 Favoritar'}
+                        </button>
                         <button className="btn btn-ghost btn-sm" onClick={() => navigator.clipboard.writeText(window.location.href).then(() => toast.success('Link copiado!'))}>📤 Compartilhar</button>
                     </div>
 
@@ -180,7 +208,9 @@ export default function ProductPage() {
                             return (
                                 <Link to={`/produto/${p.id}`} key={p.id} className="product-card">
                                     {disc > 0 && <span className="product-discount-badge">-{disc}%</span>}
-                                    <div className="product-image"><div className="product-image-placeholder">📱</div></div>
+                                    <div className="product-image">
+                                        {p.images?.[0] ? <img src={p.images[0]} alt={p.name} /> : <div className="product-image-placeholder">👔</div>}
+                                    </div>
                                     <div className="product-info">
                                         <p className="product-brand">{p.brand}</p>
                                         <h3 className="product-name">{p.name}</h3>

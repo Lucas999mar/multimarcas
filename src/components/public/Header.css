@@ -68,18 +68,22 @@
 }
 
 .header-logo-img {
-    height: 56px;
-    width: auto;
-    max-width: 220px;
-    border-radius: 0;
-    object-fit: contain;
+    height: 44px;
+    width: 44px;
+    border-radius: 50%;
+    object-fit: cover;
+    border: 1.5px solid rgba(5, 252, 255, 0.35);
+    box-shadow: 0 0 12px rgba(5, 252, 255, 0.18);
+    flex-shrink: 0;
 }
 
 .header-logo-fallback {
     display: flex;
     align-items: baseline;
-    font-size: 1.5rem;
+    gap: 5px;
+    font-size: 1.35rem;
     font-weight: 900;
+    letter-spacing: -0.02em;
 }
 
 .logo-hit {
@@ -314,9 +318,12 @@
     }
 
     .header-logo-img {
-        height: 44px;
-        width: auto;
-        max-width: 160px;
+        height: 36px;
+        width: 36px;
+    }
+
+    .header-logo-fallback {
+        font-size: 1.15rem;
     }
 
     .header-nav {

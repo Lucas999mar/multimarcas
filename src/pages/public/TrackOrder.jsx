@@ -12,10 +12,15 @@ export default function TrackOrder() {
     async function handleSearch(e) {
         e.preventDefault();
         if (!query) { toast.error('Informe o número do pedido'); return; }
-        const orders = await db.query('orders', o => o.number?.toUpperCase() === query.toUpperCase());
-        if (orders.length > 0 && (!phone || orders[0].customer_phone?.includes(phone.replace(/\D/g, '')))) {
-            setOrder(orders[0]); setNotFound(false);
-        } else { setOrder(null); setNotFound(true); }
+        const orders = await db.query('orders', o => o.number?.toUpperCase() === query.trim().toUpperCase());
+        if (orders.length > 0 && (!phone || orders[0].customer_phone?.replace(/\D/g, '').includes(phone.replace(/\D/g, '')))) {
+            const items = await db.query('order_items', item => item.order_id === orders[0].id);
+            setOrder({ ...orders[0], items });
+            setNotFound(false);
+        } else {
+            setOrder(null);
+            setNotFound(true);
+        }
     }
 
     const statusLabels = {
@@ -43,7 +48,7 @@ export default function TrackOrder() {
             <form onSubmit={handleSearch} className="card" style={{ padding: 24, marginBottom: 24 }}>
                 <div className="form-group">
                     <label className="form-label">Número do Pedido</label>
-                    <input type="text" className="form-input" placeholder="Ex: HC..." value={query} onChange={e => setQuery(e.target.value)} />
+                    <input type="text" className="form-input" placeholder="Ex: RPM..." value={query} onChange={e => setQuery(e.target.value)} />
                 </div>
                 <div className="form-group">
                     <label className="form-label">Telefone (para verificação)</label>

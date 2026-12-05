@@ -11,7 +11,10 @@ export default function AdminClients() {
     const toast = useToast();
 
     useEffect(() => { load(); }, []);
-    async function load() { setCustomers(await db.getAll('customers')); }
+    async function load() {
+        const users = await db.query('users', u => u.type === 'customer');
+        setCustomers(users);
+    }
 
     async function viewCustomer(c) {
         setSelected(c);

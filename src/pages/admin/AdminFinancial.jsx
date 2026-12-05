@@ -10,7 +10,7 @@ export default function AdminFinancial() {
     const [expenses, setExpenses] = useState([]);
     const [products, setProducts] = useState([]);
     const [showExpenseForm, setShowExpenseForm] = useState(false);
-    const [expForm, setExpForm] = useState({ description: '', amount: 0, category: '', type: 'expense', due_date: '' });
+    const [expForm, setExpForm] = useState({ description: '', amount: 0, category: '', due_date: '' });
 
     // Filtros de Data
     const [period, setPeriod] = useState('month'); // today, week, month, quarter, year, custom
@@ -21,8 +21,22 @@ export default function AdminFinancial() {
 
     useEffect(() => { load(); }, []);
     async function load() {
-        const [o, r, e, p] = await Promise.all([db.getAll('orders'), db.getAll('revenues'), db.getAll('expenses'), db.getAll('products')]);
-        setOrders(o); setRevenues(r); setExpenses(e); setProducts(p);
+        const [o, items, r, e, p] = await Promise.all([
+            db.getAll('orders'),
+            db.getAll('order_items'),
+            db.getAll('revenues'),
+            db.getAll('expenses'),
+            db.getAll('products')
+        ]);
+        const itemsByOrder = items.reduce((acc, item) => {
+            if (!acc[item.order_id]) acc[item.order_id] = [];
+            acc[item.order_id].push(item);
+            return acc;
+        }, {});
+        setOrders(o.map(order => ({ ...order, items: order.items || itemsByOrder[order.id] || [] })));
+        setRevenues(r);
+        setExpenses(e);
+        setProducts(p);
     }
 
     const { startDate, endDate } = useMemo(() => {
@@ -104,10 +118,21 @@ export default function AdminFinancial() {
 
     async function saveExpense() {
         if (!expForm.description || !expForm.amount) { toast.error('Preencha os campos'); return; }
-        await db.put('expenses', { ...expForm, amount: parseFloat(expForm.amount) });
-        toast.success('Despesa registrada!');
-        setShowExpenseForm(false);
-        load();
+        try {
+            await db.put('expenses', {
+                description: expForm.description,
+                amount: parseFloat(expForm.amount),
+                category: expForm.category || null,
+                due_date: expForm.due_date || null,
+                paid: false
+            });
+            toast.success('Despesa registrada!');
+            setShowExpenseForm(false);
+            setExpForm({ description: '', amount: 0, category: '', due_date: '' });
+            load();
+        } catch (err) {
+            toast.error('Erro ao registrar despesa: ' + (err.message || ''));
+        }
     }
 
     return (

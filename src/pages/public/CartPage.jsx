@@ -1,14 +1,20 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useCart } from '../../contexts/CartContext';
 import { useToast } from '../../contexts/ToastContext';
+import { DEFAULT_COMPANY_SETTINGS, fetchCompanySettings } from '../../utils/companySettings';
 
 export default function CartPage() {
     const { items, itemCount, subtotal, discount, coupon, total, updateQuantity, removeItem, clearCart, applyCoupon, removeCoupon } = useCart();
     const [couponCode, setCouponCode] = useState('');
     const [deliveryType, setDeliveryType] = useState('pickup');
+    const [settings, setSettings] = useState(DEFAULT_COMPANY_SETTINGS);
     const toast = useToast();
     const navigate = useNavigate();
+
+    useEffect(() => {
+        fetchCompanySettings().then(setSettings);
+    }, []);
 
     async function handleApplyCoupon() {
         try {
@@ -49,8 +55,8 @@ export default function CartPage() {
                 <div>
                     {items.map(item => (
                         <div key={item.key} style={{ display: 'flex', gap: 16, padding: 20, background: 'var(--black-card)', border: '1px solid var(--gray-800)', borderRadius: 'var(--radius-lg)', marginBottom: 12, alignItems: 'center' }} className="cart-item">
-                            <div style={{ width: 80, height: 80, background: 'rgba(255,255,255,0.03)', borderRadius: 'var(--radius-md)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '2rem', flexShrink: 0 }}>
-                                📱
+                            <div style={{ width: 80, height: 80, background: 'rgba(255,255,255,0.03)', borderRadius: 'var(--radius-md)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '2rem', flexShrink: 0, overflow: 'hidden' }}>
+                                {item.image ? <img src={item.image} alt={item.name} style={{ width: '100%', height: '100%', objectFit: 'cover' }} /> : '👔'}
                             </div>
                             <div style={{ flex: 1, minWidth: 0 }}>
                                 <Link to={`/produto/${item.product_id}`} style={{ fontWeight: 600, fontSize: '0.95rem', display: 'block', marginBottom: 4 }}>{item.name}</Link>
@@ -98,7 +104,11 @@ export default function CartPage() {
                                 <option value="pickup">🏪 Retirada na Loja (Grátis)</option>
                                 <option value="delivery">🚚 Entrega a domicílio</option>
                             </select>
-                            {deliveryType === 'pickup' && <p style={{ fontSize: '0.82rem', color: 'var(--gray-500)', marginTop: 6 }}>Rua Alcides Mourão, 350 – Aroeira</p>}
+                            {deliveryType === 'pickup' && (
+                                <p style={{ fontSize: '0.82rem', color: 'var(--gray-500)', marginTop: 6 }}>
+                                    {settings.pickup_address || settings.address || 'Retirada em loja física'}
+                                </p>
+                            )}
                         </div>
 
                         <div style={{ borderTop: '1px solid var(--gray-800)', paddingTop: 16 }}>

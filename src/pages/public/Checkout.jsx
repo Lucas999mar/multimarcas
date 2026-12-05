@@ -4,6 +4,7 @@ import db from '../../database/db';
 import { useCart } from '../../contexts/CartContext';
 import { useAuth } from '../../contexts/AuthContext';
 import { useToast } from '../../contexts/ToastContext';
+import { fetchCompanySettings } from '../../utils/companySettings';
 
 export default function Checkout() {
     const { items, subtotal, discount, coupon, total, clearCart } = useCart();
@@ -22,8 +23,8 @@ export default function Checkout() {
 
     useEffect(() => {
         if (items.length === 0) navigate('/carrinho');
-        db.getById('settings', 'company').then(s => {
-            let sett = s || {};
+        fetchCompanySettings().then(s => {
+            const sett = { ...(s || {}) };
             // Provide sensible fallback regions if not configured in the admin dashboard yet
             if (!sett.delivery_regions || sett.delivery_regions.length === 0) {
                 sett.delivery_regions = [
@@ -85,60 +86,92 @@ export default function Checkout() {
 
         setLoading(true);
         try {
-            // Create/update customer
-            let customerId = user?.id;
+            const normalizedEmail = form.email.trim().toLowerCase();
+
+            // Create/update customer inside users table
+            let customerId = user?.id || null;
             if (!customerId) {
-                const existing = await db.query('customers', c => c.email === form.email);
+                const existing = await db.query('users', u => (u.email || '').trim().toLowerCase() === normalizedEmail);
                 if (existing.length > 0) {
                     customerId = existing[0].id;
                 } else {
-                    const newCust = await db.put('customers', {
-                        name: form.name, email: form.email, phone: form.phone,
-                        document: form.document, whatsapp: form.phone, privacy_consent: true,
-                        privacy_consent_date: new Date().toISOString()
+                    const newCust = await db.put('users', {
+                        name: form.name.trim(),
+                        email: normalizedEmail,
+                        phone: form.phone,
+                        whatsapp: form.phone,
+                        document: form.document || null,
+                        role_id: null,
+                        type: 'customer',
+                        privacy_consent: true,
+                        active: true
                     });
                     customerId = newCust.id;
                 }
             }
 
             // Create order
-            const orderNum = `HC${Date.now().toString(36).toUpperCase()}`;
+            const orderNum = `RPM${Date.now().toString(36).toUpperCase()}`;
             const order = await db.put('orders', {
-                number: orderNum, customer_id: customerId,
-                customer_name: form.name, customer_email: form.email, customer_phone: form.phone,
-                items: items.map(i => ({ product_id: i.product_id, name: i.name, price: i.price, quantity: i.quantity, variation: i.variation })),
-                subtotal, discount, coupon_code: coupon?.code || null,
-                delivery_type: form.delivery_type, delivery_fee: deliveryFee,
-                delivery_region: form.delivery_region,
-                delivery_address: form.delivery_type === 'delivery' ? `${form.address}, ${form.neighborhood}, ${form.city} - ${form.state}` : null,
-                total: grandTotal, payment_method: form.payment_method,
-                status: 'pending_payment', payment_status: 'pending',
-                channel: 'website', notes: form.notes,
+                number: orderNum,
+                customer_id: customerId,
+                customer_name: form.name.trim(),
+                customer_email: normalizedEmail,
+                customer_phone: form.phone,
+                subtotal,
+                discount,
+                shipping_cost: deliveryFee,
+                coupon_code: coupon?.code || null,
+                delivery_type: form.delivery_type,
+                shipping_address: form.delivery_type === 'delivery' ? {
+                    street: form.address,
+                    neighborhood: form.neighborhood,
+                    city: form.city,
+                    state: form.state,
+                    zip: form.zip,
+                    region: form.delivery_region || null,
+                    notes: form.notes || null
+                } : null,
+                total: grandTotal,
+                payment_method: form.payment_method,
+                status: 'pending_payment',
+                payment_status: 'pending',
+                channel: 'site',
                 history: [{ action: 'Pedido criado', date: new Date().toISOString(), by: 'sistema' }]
             });
 
-            // Reserve stock
+            // Save order items & deduct stock cleanly
             for (const item of items) {
+                await db.put('order_items', {
+                    order_id: order.id,
+                    product_id: item.product_id,
+                    name: item.name,
+                    variation: item.variation || null,
+                    price: item.price,
+                    quantity: item.quantity
+                });
+
                 const prod = await db.getById('products', item.product_id);
                 if (prod) {
-                    await db.put('products', { ...prod, stock: Math.max(0, prod.stock - item.quantity) });
-                    await db.put('inventory_movements', {
-                        product_id: item.product_id, product_name: prod.name,
-                        type: 'reserve', quantity: item.quantity,
-                        stock_before: prod.stock, stock_after: Math.max(0, prod.stock - item.quantity),
-                        reason: `Reserva para pedido ${orderNum}`, order_id: order.id,
-                        employee_id: 'sistema'
-                    });
+                    const stockAfter = Math.max(0, (prod.stock || 0) - item.quantity);
+                    await db.put('products', { ...prod, stock: stockAfter });
+                    try {
+                        await db.put('inventory_movements', {
+                            product_id: item.product_id,
+                            product_name: prod.name,
+                            type: 'ecommerce_sale',
+                            quantity: item.quantity,
+                            stock_before: prod.stock || 0,
+                            stock_after: stockAfter,
+                            reason: `Reserva para pedido ${orderNum}`,
+                            order_id: order.id,
+                            employee_id: null
+                        });
+                    } catch (invErr) {
+                        console.warn('Falha ao registrar movimentação de estoque:', invErr);
+                    }
                 }
             }
-
-            // Create payment record
-            await db.put('payments', {
-                order_id: order.id, customer_id: customerId,
-                amount: grandTotal, method: form.payment_method,
-                status: 'pending', transaction_code: `TXN-${Date.now()}`,
-                installments: 1, gross_amount: grandTotal, fee: 0, net_amount: grandTotal
-            });
 
             // Update coupon usage
             if (coupon) {

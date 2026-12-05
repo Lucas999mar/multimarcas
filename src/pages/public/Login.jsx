@@ -28,9 +28,21 @@ export default function Login() {
     return (
         <div className="container" style={{ maxWidth: 440, padding: '60px 20px' }}>
             <div style={{ textAlign: 'center', marginBottom: 40 }}>
-                <div style={{ fontSize: '3rem', marginBottom: 16 }}>🔐</div>
+                <img
+                    src="/images/logo-rpm.png"
+                    alt="RPM Multimarca"
+                    style={{
+                        width: 80,
+                        height: 80,
+                        borderRadius: '50%',
+                        objectFit: 'cover',
+                        margin: '0 auto 16px',
+                        border: '2px solid rgba(5, 252, 255, 0.35)',
+                        boxShadow: '0 0 24px rgba(5, 252, 255, 0.2)'
+                    }}
+                />
                 <h1 style={{ fontSize: '1.8rem', fontWeight: 800 }}>Entrar</h1>
-                <p style={{ color: 'var(--gray-400)', marginTop: 8 }}>Acesse sua conta HitCell Macaé</p>
+                <p style={{ color: 'var(--gray-400)', marginTop: 8 }}>Acesse sua conta RPM Multimarca</p>
             </div>
 
             <form onSubmit={handleSubmit} className="card" style={{ padding: 32 }}>

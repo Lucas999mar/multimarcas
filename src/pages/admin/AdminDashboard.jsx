@@ -15,7 +15,7 @@ export default function AdminDashboard() {
     async function loadStats() {
         setLoading(true);
         const [orders, products, customers, serviceOrders] = await Promise.all([
-            db.getAll('orders'), db.getAll('products'), db.getAll('customers'), db.getAll('service_orders')
+            db.getAll('orders'), db.getAll('products'), db.query('users', u => u.type === 'customer'), db.getAll('service_orders')
         ]);
 
         const now = new Date();

@@ -14,15 +14,33 @@ export default function AdminCategories() {
         setCategories(c.sort((a, b) => a.order - b.order));
     }
 
-    function openNew() { setEditing({ name: '', slug: '', icon: '', desc: '', order: categories.length, featured: false, active: true }); setShowForm(true); }
+    function openNew() { setEditing({ name: '', slug: '', icon: '', description: '', order: categories.length, featured: false, active: true }); setShowForm(true); }
 
     async function handleSave() {
         if (!editing.name) { toast.error('Nome é obrigatório'); return; }
-        let data = { ...editing, slug: editing.slug || editing.name.toLowerCase().replace(/[^a-z0-9]+/g, '-') };
-        await db.put('categories', data);
-        toast.success('Categoria salva!');
-        setShowForm(false);
-        load();
+        try {
+            const baseSlug = editing.name
+                .normalize('NFD')
+                .replace(/[\u0300-\u036f]/g, '')
+                .toLowerCase()
+                .replace(/[^a-z0-9]+/g, '-')
+                .replace(/^-|-$/g, '') || `cat-${Date.now()}`;
+            const data = {
+                ...editing,
+                slug: editing.slug || baseSlug,
+                order: parseInt(editing.order, 10) || 0,
+                featured: !!editing.featured,
+                active: editing.active !== false
+            };
+            delete data.desc;
+            if (!data.id) delete data.id;
+            await db.put('categories', data);
+            toast.success('Categoria salva!');
+            setShowForm(false);
+            load();
+        } catch (err) {
+            toast.error('Erro ao salvar categoria: ' + (err.message || 'verifique os campos'));
+        }
     }
 
     return (

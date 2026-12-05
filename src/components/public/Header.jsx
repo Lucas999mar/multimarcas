@@ -2,6 +2,13 @@ import { useState, useEffect } from 'react';
 import { Link, useNavigate, useLocation } from 'react-router-dom';
 import { useAuth } from '../../contexts/AuthContext';
 import { useCart } from '../../contexts/CartContext';
+import {
+    DEFAULT_COMPANY_SETTINGS,
+    SETTINGS_UPDATED_EVENT,
+    fetchCompanySettings,
+    buildWhatsAppUrl,
+    buildInstagramUrl
+} from '../../utils/companySettings';
 import './Header.css';
 
 export default function Header() {
@@ -13,11 +20,22 @@ export default function Header() {
     const [searchOpen, setSearchOpen] = useState(false);
     const [searchQuery, setSearchQuery] = useState('');
     const [scrolled, setScrolled] = useState(false);
+    const [settings, setSettings] = useState(DEFAULT_COMPANY_SETTINGS);
 
     useEffect(() => {
         const onScroll = () => setScrolled(window.scrollY > 20);
         window.addEventListener('scroll', onScroll);
         return () => window.removeEventListener('scroll', onScroll);
+    }, []);
+
+    useEffect(() => {
+        fetchCompanySettings().then(setSettings);
+        const onSettingsUpdate = (e) => {
+            if (e.detail) setSettings({ ...DEFAULT_COMPANY_SETTINGS, ...e.detail });
+            else fetchCompanySettings().then(setSettings);
+        };
+        window.addEventListener(SETTINGS_UPDATED_EVENT, onSettingsUpdate);
+        return () => window.removeEventListener(SETTINGS_UPDATED_EVENT, onSettingsUpdate);
     }, []);
 
     useEffect(() => { setMenuOpen(false); }, [location]);
@@ -31,12 +49,19 @@ export default function Header() {
         }
     };
 
+    const companyName = settings.name || 'RPM Multimarca';
+    const whatsappHref = buildWhatsAppUrl(settings, `Olá! Gostaria de falar com a ${companyName}.`);
+    const instagramHref = buildInstagramUrl(settings);
+    const addressText = [settings.address, settings.neighborhood, settings.city].filter(Boolean).join(' • ') || `${companyName} — ${settings.tagline || 'Moda Masculina'}`;
+    const contactText = settings.whatsapp_display || settings.phone || '';
+    const instagramLabel = settings.instagram || '@rpmmultimarca';
+
     const navLinks = [
         { path: '/', label: 'Início' },
         { path: '/loja', label: 'Loja' },
         { path: '/categorias', label: 'Categorias' },
         { path: '/acompanhar-pedido', label: 'Acompanhar Pedido' },
-        { path: '/sobre', label: 'Sobre a Multimarcas' },
+        { path: '/sobre', label: `Sobre a ${companyName}` },
         { path: '/contato', label: 'Contato' },
     ];
 
@@ -46,14 +71,16 @@ export default function Header() {
                 {/* Top Bar */}
                 <div className="header-top">
                     <div className="container header-top-inner">
-                        <span className="header-top-text">📍 Endereço a definir</span>
+                        <span className="header-top-text">📍 {addressText}</span>
                         <div className="header-top-right">
-                            <a href="#" className="header-top-link">
-                                📱 Contato a definir
-                            </a>
-                            <a href="#" className="header-top-link" style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                            {contactText && (
+                                <a href={whatsappHref || '#'} target={whatsappHref ? '_blank' : undefined} rel={whatsappHref ? 'noopener noreferrer' : undefined} className="header-top-link">
+                                    📱 {contactText}
+                                </a>
+                            )}
+                            <a href={instagramHref || '#'} target={instagramHref ? '_blank' : undefined} rel={instagramHref ? 'noopener noreferrer' : undefined} className="header-top-link" style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
                                 <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="2" y="2" width="20" height="20" rx="5" ry="5"></rect><path d="M16 11.37A4 4 0 1 1 12.63 8 4 4 0 0 1 16 11.37z"></path><line x1="17.5" y1="6.5" x2="17.51" y2="6.5"></line></svg>
-                                @multimarcas
+                                {instagramLabel}
                             </a>
                         </div>
                     </div>
@@ -63,8 +90,9 @@ export default function Header() {
                 <div className="header-main">
                     <div className="container header-main-inner">
                         <Link to="/" className="header-logo">
+                            <img src="/images/logo-rpm.png" alt={companyName} className="header-logo-img" />
                             <div className="header-logo-fallback">
-                                <span className="logo-hit">Multi</span><span className="logo-cell">marcas</span>
+                                <span className="logo-hit">RPM</span><span className="logo-cell">Multimarca</span>
                             </div>
                         </Link>
 
@@ -87,7 +115,7 @@ export default function Header() {
                                 🔍
                             </button>
 
-                            <Link to={isLoggedIn ? (isAdmin ? '/admin' : '/conta') : '/login'} className="header-action-btn hide-mobile" title="Minha Conta">
+                            <Link to={isLoggedIn ? (isAdmin ? '/admin' : '/conta') : '/login'} className="header-action-btn hide-mobile" title={isAdmin ? 'Painel Admin' : 'Minha Conta'}>
                                 👤
                             </Link>
 
@@ -96,9 +124,9 @@ export default function Header() {
                                 {itemCount > 0 && <span className="header-cart-badge">{itemCount}</span>}
                             </Link>
 
-                            <a href="#" className="header-whatsapp-btn" title="WhatsApp">
+                            <Link to={whatsappHref ? '#' : '/contato'} onClick={(e) => { if (whatsappHref) { e.preventDefault(); window.open(whatsappHref, '_blank', 'noopener,noreferrer'); } }} className="header-whatsapp-btn" title="WhatsApp">
                                 💬
-                            </a>
+                            </Link>
 
                             <button className="header-menu-btn hide-desktop" onClick={() => setMenuOpen(!menuOpen)}>
                                 {menuOpen ? '✕' : '☰'}

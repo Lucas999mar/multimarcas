@@ -1,6 +1,11 @@
 import { useState, useEffect } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link } from 'react-router-dom';
 import db from '../../database/db';
+import {
+    DEFAULT_COMPANY_SETTINGS,
+    buildWhatsAppUrl,
+    buildInstagramUrl
+} from '../../utils/companySettings';
 import './Home.css';
 
 export default function Home() {
@@ -12,9 +17,8 @@ export default function Home() {
     const [differentials, setDifferentials] = useState([]);
     const [testimonials, setTestimonials] = useState([]);
     const [faqs, setFaqs] = useState([]);
-    const [settings, setSettings] = useState({});
+    const [settings, setSettings] = useState(DEFAULT_COMPANY_SETTINGS);
     const [currentBanner, setCurrentBanner] = useState(0);
-    const navigate = useNavigate();
 
     useEffect(() => {
         loadData();
@@ -36,14 +40,20 @@ export default function Home() {
             db.getById('site_content', 'differentials'),
             db.query('testimonials', t => t.active && t.approved),
             db.query('faq', f => f.active),
-            db.getById('settings', 'company')
+            db.getById('site_settings', 'company')
         ]);
         setBanners(bnrs.sort((a, b) => a.order - b.order));
         setCategories(cats.filter(c => c.featured).sort((a, b) => a.order - b.order));
         setPromoProducts(prods.filter(p => p.promo_price && p.stock > 0).slice(0, 8));
         setBestSellers([...prods].sort((a, b) => (b.sales_count || 0) - (a.sales_count || 0)).slice(0, 8));
         setNewProducts([...prods].sort((a, b) => new Date(b.created_at) - new Date(a.created_at)).slice(0, 8));
-        setDifferentials(diffContent?.items || []);
+        const defaultDifferentials = [
+            { icon: '👔', title: 'Curadoria Premium', description: 'As melhores marcas nacionais e importadas selecionadas para você' },
+            { icon: '⚡', title: 'Entrega Ágil', description: 'Envio rápido e retirada prática na loja com total comodidade' },
+            { icon: '💳', title: 'Parcelamento Facilitado', description: 'Até 12x no cartão ou desconto especial pagando no Pix' },
+            { icon: '🔄', title: 'Troca Garantida', description: 'Primeira troca sem complicação em até 30 dias conforme política' }
+        ];
+        setDifferentials(diffContent?.items?.length > 0 ? diffContent.items : defaultDifferentials);
         setTestimonials(tests);
         const defaultFaqs = [
             { id: 'f1', question: 'Vocês trabalham com quais marcas?', answer: 'Trabalhamos com as melhores marcas nacionais e importadas. Nossa seleção inclui marcas premium e opções com excelente custo-benefício para todos os estilos.', order: 1 },
@@ -54,8 +64,12 @@ export default function Home() {
         ];
 
         setFaqs(faqItems?.length > 0 ? faqItems.sort((a, b) => a.order - b.order) : defaultFaqs);
-        setSettings(sett || {});
+        setSettings(sett ? { ...DEFAULT_COMPANY_SETTINGS, ...sett } : DEFAULT_COMPANY_SETTINGS);
     }
+
+    const companyName = settings.name || 'RPM Multimarca';
+    const whatsappHref = buildWhatsAppUrl(settings, `Olá! Gostaria de falar com a ${companyName}.`);
+    const instagramHref = buildInstagramUrl(settings);
 
     return (
         <div className="home">
@@ -65,7 +79,11 @@ export default function Home() {
                     <div
                         key={banner.id}
                         className={`hero-slide ${i === currentBanner ? 'active' : ''}`}
-                        style={{ background: banner.bg_color || '#0a0a0a' }}
+                        style={{
+                            background: banner.image_url
+                                ? `linear-gradient(rgba(10,10,10,0.65), rgba(10,10,10,0.75)), url(${banner.image_url}) center/cover no-repeat`
+                                : (banner.bg_color || '#0a0a0a')
+                        }}
                     >
                         <div className="container hero-content">
                             <div className="hero-text">
@@ -179,7 +197,7 @@ export default function Home() {
                     <div className="section-header-row">
                         <div>
                             <h2 className="section-title">✨ Novidades</h2>
-                            <p className="section-subtitle">Acabou de chegar na Multimarcas</p>
+                            <p className="section-subtitle">Acabou de chegar na {companyName}</p>
                         </div>
                         <Link to="/loja?ordem=novidades" className="btn btn-outline btn-sm">Ver Todos →</Link>
                     </div>
@@ -194,7 +212,7 @@ export default function Home() {
             {/* Differentials */}
             <section className="section section-diff">
                 <div className="container">
-                    <h2 className="section-title">Por que escolher a Multimarcas?</h2>
+                    <h2 className="section-title">Por que escolher a {companyName}?</h2>
                     <p className="section-subtitle">Qualidade e estilo em cada peça</p>
                     <div className="diff-grid">
                         {differentials.map((diff, i) => (
@@ -243,11 +261,11 @@ export default function Home() {
             {/* Instagram CTA */}
             <section className="section" style={{ textAlign: 'center' }}>
                 <div className="container">
-                    <h2 className="section-title">Siga a Multimarcas no Instagram</h2>
+                    <h2 className="section-title">Siga a {companyName} no Instagram</h2>
                     <p className="section-subtitle">Fique por dentro dos lançamentos e tendências</p>
-                    <a href="#" className="btn btn-outline btn-lg" style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
+                    <a href={instagramHref || '#'} target={instagramHref ? '_blank' : undefined} rel={instagramHref ? 'noopener noreferrer' : undefined} className="btn btn-outline btn-lg" style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
                         <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="2" y="2" width="20" height="20" rx="5" ry="5"></rect><path d="M16 11.37A4 4 0 1 1 12.63 8 4 4 0 0 1 16 11.37z"></path><line x1="17.5" y1="6.5" x2="17.51" y2="6.5"></line></svg>
-                        @multimarcas
+                        {settings.instagram || '@rpmmultimarca'}
                     </a>
                 </div>
             </section>
@@ -257,9 +275,13 @@ export default function Home() {
                 <div className="container" style={{ textAlign: 'center' }}>
                     <h2 style={{ fontSize: '1.8rem', fontWeight: 800, marginBottom: 12 }}>Precisa de ajuda?</h2>
                     <p style={{ color: 'var(--gray-400)', marginBottom: 24 }}>Fale conosco pelo WhatsApp. Atendimento rápido e personalizado!</p>
-                    <a href="#" className="btn btn-whatsapp btn-lg">
+                    <Link
+                        to={whatsappHref ? '#' : '/contato'}
+                        onClick={(e) => { if (whatsappHref) { e.preventDefault(); window.open(whatsappHref, '_blank', 'noopener,noreferrer'); } }}
+                        className="btn btn-whatsapp btn-lg"
+                    >
                         💬 Falar pelo WhatsApp
-                    </a>
+                    </Link>
                 </div>
             </section>
         </div>

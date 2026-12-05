@@ -20,7 +20,7 @@ export default function AdminSite() {
 
     function openNew(type) {
         setFormType(type);
-        if (type === 'banner') setEditing({ title: '', subtitle: '', image: '', bg_color: '#1a1a1a', cta_text: '', cta_link: '', order: banners.length, active: true });
+        if (type === 'banner') setEditing({ title: '', subtitle: '', image_url: '', bg_color: '#1a1a1a', cta_text: '', cta_link: '', order: banners.length, active: true });
         if (type === 'page') setEditing({ title: '', slug: '', content: '', active: true });
         if (type === 'faq') setEditing({ question: '', answer: '', order: faqs.length, active: true });
         setShowForm(true);
@@ -30,13 +30,30 @@ export default function AdminSite() {
         const store = formType === 'banner' ? 'banners' : formType === 'page' ? 'pages' : 'faq';
         if (!editing.title && !editing.question) { toast.error('Preencha os dados'); return; }
 
-        let data = { ...editing };
-        if (formType === 'page' && !data.slug) data.slug = data.title.toLowerCase().replace(/[^a-z0-9]+/g, '-');
+        try {
+            const data = { ...editing };
+            if ('order' in data) data.order = parseInt(data.order, 10) || 0;
+            if (formType === 'banner') {
+                if ('image' in data && !data.image_url) data.image_url = data.image;
+                delete data.image;
+            }
+            if (formType === 'page' && !data.slug) {
+                data.slug = data.title
+                    .normalize('NFD')
+                    .replace(/[\u0300-\u036f]/g, '')
+                    .toLowerCase()
+                    .replace(/[^a-z0-9]+/g, '-')
+                    .replace(/^-|-$/g, '');
+            }
+            if (!data.id) delete data.id;
 
-        await db.put(store, data);
-        toast.success('Salvo com sucesso!');
-        setShowForm(false);
-        load();
+            await db.put(store, data);
+            toast.success('Salvo com sucesso!');
+            setShowForm(false);
+            load();
+        } catch (err) {
+            toast.error('Erro ao salvar: ' + (err.message || ''));
+        }
     }
 
     async function toggleActive(item, store) { await db.put(store, { ...item, active: !item.active }); toast.success('Status alterado'); load(); }

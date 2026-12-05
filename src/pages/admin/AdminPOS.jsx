@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react';
 import db from '../../database/db';
+import { useAuth } from '../../contexts/AuthContext';
 import { useToast } from '../../contexts/ToastContext';
 
 export default function AdminPOS() {
@@ -10,6 +11,7 @@ export default function AdminPOS() {
     const [customerPhone, setCustomerPhone] = useState('');
     const [paymentMethod, setPaymentMethod] = useState('cash');
     const [discount, setDiscount] = useState(0);
+    const { user } = useAuth();
     const toast = useToast();
 
     useEffect(() => { db.query('products', p => p.active && p.stock > 0).then(setProducts); }, []);
@@ -34,31 +36,73 @@ export default function AdminPOS() {
         if (cart.length === 0) { toast.error('Adicione produtos'); return; }
         if (!customerName) { toast.error('Informe o nome do cliente'); return; }
 
-        const orderNum = `POS${Date.now().toString(36).toUpperCase()}`;
-        const order = await db.put('orders', {
-            number: orderNum, customer_name: customerName, customer_phone: customerPhone,
-            items: cart.map(i => ({ product_id: i.product_id, name: i.name, price: i.price, quantity: i.quantity })),
-            subtotal, discount, total, payment_method: paymentMethod,
-            status: 'paid', payment_status: 'approved', channel: 'pos',
-            delivery_type: 'pickup',
-            history: [{ action: 'Venda no balcão', date: new Date().toISOString(), by: 'admin' }]
-        });
+        try {
+            const orderNum = `POS${Date.now().toString(36).toUpperCase()}`;
+            const order = await db.put('orders', {
+                number: orderNum,
+                customer_name: customerName,
+                customer_phone: customerPhone,
+                subtotal,
+                discount,
+                shipping_cost: 0,
+                total,
+                payment_method: paymentMethod,
+                status: 'paid',
+                payment_status: 'approved',
+                channel: 'pos',
+                delivery_type: 'pickup',
+                history: [{ action: 'Venda no balcão', date: new Date().toISOString(), by: user?.name || 'admin' }]
+            });
 
-        for (const item of cart) {
-            const prod = await db.getById('products', item.product_id);
-            if (prod) {
-                await db.put('products', { ...prod, stock: Math.max(0, prod.stock - item.quantity), sales_count: (prod.sales_count || 0) + item.quantity });
-                await db.put('inventory_movements', { product_id: item.product_id, product_name: prod.name, type: 'pos_sale', quantity: item.quantity, stock_before: prod.stock, stock_after: Math.max(0, prod.stock - item.quantity), reason: `Venda balcão ${orderNum}`, order_id: order.id, employee_id: 'admin' });
+            for (const item of cart) {
+                await db.put('order_items', {
+                    order_id: order.id,
+                    product_id: item.product_id,
+                    name: item.name,
+                    price: item.price,
+                    quantity: item.quantity
+                });
+                const prod = await db.getById('products', item.product_id);
+                if (prod) {
+                    const stockAfter = Math.max(0, prod.stock - item.quantity);
+                    await db.put('products', { ...prod, stock: stockAfter, sales_count: (prod.sales_count || 0) + item.quantity });
+                    await db.put('inventory_movements', {
+                        product_id: item.product_id,
+                        product_name: prod.name,
+                        type: 'pos_sale',
+                        quantity: item.quantity,
+                        stock_before: prod.stock,
+                        stock_after: stockAfter,
+                        reason: `Venda balcão ${orderNum}`,
+                        order_id: order.id,
+                        employee_id: user?.id || null
+                    });
+                }
             }
+
+            await db.put('revenues', {
+                order_id: order.id,
+                type: 'pos_sale',
+                amount: total,
+                description: `Venda balcão ${orderNum}`,
+                source: 'pos'
+            });
+            try {
+                await db.put('audit_log', {
+                    user_id: user?.id || null,
+                    action: 'pos_sale',
+                    entity_type: 'order',
+                    entity_id: String(order.id),
+                    details: `Venda balcão ${orderNum}: R$ ${total.toFixed(2)}`
+                });
+            } catch { /* ignore audit error */ }
+
+            toast.success(`Venda ${orderNum} finalizada! Total: R$ ${total.toFixed(2)}`);
+            setCart([]); setCustomerName(''); setCustomerPhone(''); setDiscount(0);
+            db.query('products', p => p.active && p.stock > 0).then(setProducts);
+        } catch (err) {
+            toast.error('Erro ao finalizar venda: ' + (err.message || ''));
         }
-
-        await db.put('revenues', { order_id: order.id, type: 'pos_sale', amount: total, description: `Venda balcão ${orderNum}`, channel: 'pos' });
-        await db.put('payments', { order_id: order.id, amount: total, method: paymentMethod, status: 'approved', transaction_code: `POS-${Date.now()}` });
-        await db.put('audit_log', { user_id: 'admin', action: 'pos_sale', entity_type: 'order', entity_id: order.id, details: `Venda balcão ${orderNum}: R$ ${total.toFixed(2)}` });
-
-        toast.success(`Venda ${orderNum} finalizada! Total: R$ ${total.toFixed(2)}`);
-        setCart([]); setCustomerName(''); setCustomerPhone(''); setDiscount(0);
-        db.query('products', p => p.active && p.stock > 0).then(setProducts);
     }
 
     return (

@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import { ResponsiveContainer, BarChart, Bar, XAxis, YAxis, Tooltip, CartesianGrid } from 'recharts';
 import db from '../../database/db';
+import { useAuth } from '../../contexts/AuthContext';
 import { useToast } from '../../contexts/ToastContext';
 
 export default function AdminStock() {
@@ -15,6 +16,7 @@ export default function AdminStock() {
     const [period, setPeriod] = useState('month');
     const [dateStart, setDateStart] = useState('');
     const [dateEnd, setDateEnd] = useState('');
+    const { user } = useAuth();
     const toast = useToast();
 
     useEffect(() => { load(); }, []);
@@ -49,15 +51,36 @@ export default function AdminStock() {
 
     async function doMovement() {
         if (!moveQty || moveQty <= 0) { toast.error('Quantidade inválida'); return; }
-        const prod = showMovement;
-        const qty = parseInt(moveQty);
-        const newStock = moveType === 'add' ? prod.stock + qty : Math.max(0, prod.stock - qty);
-        await db.put('products', { ...prod, stock: newStock });
-        await db.put('inventory_movements', { product_id: prod.id, product_name: prod.name, type: moveType === 'add' ? 'manual_add' : 'manual_remove', quantity: qty, stock_before: prod.stock, stock_after: newStock, reason: moveReason || (moveType === 'add' ? 'Entrada manual' : 'Saída manual'), employee_id: 'admin' });
-        await db.put('audit_log', { user_id: 'admin', action: 'stock_movement', entity_type: 'product', entity_id: prod.id, details: `${moveType === 'add' ? 'Entrada' : 'Saída'} de ${qty}un. de ${prod.name}` });
-        toast.success('Movimentação registrada!');
-        setShowMovement(null); setMoveQty(0); setMoveReason('');
-        load();
+        try {
+            const prod = showMovement;
+            const qty = parseInt(moveQty, 10);
+            const newStock = moveType === 'add' ? prod.stock + qty : Math.max(0, prod.stock - qty);
+            await db.put('products', { ...prod, stock: newStock });
+            await db.put('inventory_movements', {
+                product_id: prod.id,
+                product_name: prod.name,
+                type: moveType === 'add' ? 'manual_add' : 'manual_remove',
+                quantity: qty,
+                stock_before: prod.stock,
+                stock_after: newStock,
+                reason: moveReason || (moveType === 'add' ? 'Entrada manual' : 'Saída manual'),
+                employee_id: user?.id || null
+            });
+            try {
+                await db.put('audit_log', {
+                    user_id: user?.id || null,
+                    action: 'stock_movement',
+                    entity_type: 'product',
+                    entity_id: String(prod.id),
+                    details: `${moveType === 'add' ? 'Entrada' : 'Saída'} de ${qty}un. de ${prod.name}`
+                });
+            } catch { /* ignore audit error */ }
+            toast.success('Movimentação registrada!');
+            setShowMovement(null); setMoveQty(0); setMoveReason('');
+            load();
+        } catch (err) {
+            toast.error('Erro ao registrar movimentação: ' + (err.message || ''));
+        }
     }
 
     if (loading) return <div className="page-loader"><div className="loader"></div></div>;

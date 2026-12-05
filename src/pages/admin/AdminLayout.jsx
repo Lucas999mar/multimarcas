@@ -42,7 +42,8 @@ export default function AdminLayout() {
             <aside className={`admin-sidebar ${sidebarOpen ? '' : 'collapsed'} ${mobileSidebar ? 'mobile-open' : ''}`}>
                 <div className="admin-sidebar-header">
                     <Link to="/" className="admin-sidebar-logo" style={{ textDecoration: 'none' }}>
-                        <div><span className="logo-hit">Multi</span><span className="logo-cell">marcas</span></div>
+                        <img src="/images/logo-rpm.png" alt="RPM Multimarca" className="admin-sidebar-logo-img" />
+                        {sidebarOpen && <div><span className="logo-hit">RPM</span><span className="logo-cell"> Multimarca</span></div>}
                     </Link>
                     <button className="btn btn-ghost btn-icon-sm hide-mobile" onClick={() => setSidebarOpen(!sidebarOpen)}>
                         {sidebarOpen ? '◀' : '▶'}

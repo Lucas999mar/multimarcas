@@ -24,11 +24,21 @@ export default function Account() {
     }
 
     async function loadData() {
-        const [o, s] = await Promise.all([
+        const [o, allItems, s] = await Promise.all([
             db.query('orders', o => o.customer_id === user.id || o.customer_email === user.email),
+            db.getAll('order_items'),
             db.query('service_orders', s => s.customer_phone === user.phone)
         ]);
-        setOrders(o.sort((a, b) => new Date(b.created_at) - new Date(a.created_at)));
+        const itemsByOrder = allItems.reduce((acc, item) => {
+            if (!acc[item.order_id]) acc[item.order_id] = [];
+            acc[item.order_id].push(item);
+            return acc;
+        }, {});
+        const enrichedOrders = o.map(order => ({
+            ...order,
+            items: order.items || itemsByOrder[order.id] || []
+        }));
+        setOrders(enrichedOrders.sort((a, b) => new Date(b.created_at) - new Date(a.created_at)));
         setServices(s.sort((a, b) => new Date(b.created_at) - new Date(a.created_at)));
         setLoading(false);
     }

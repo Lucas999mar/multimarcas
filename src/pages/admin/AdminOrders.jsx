@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react';
 import db from '../../database/db';
+import { useAuth } from '../../contexts/AuthContext';
 import { useToast } from '../../contexts/ToastContext';
 
 const statusLabels = {
@@ -14,35 +15,83 @@ export default function AdminOrders() {
     const [orders, setOrders] = useState([]);
     const [filter, setFilter] = useState('all');
     const [selected, setSelected] = useState(null);
+    const { user } = useAuth();
     const toast = useToast();
 
     useEffect(() => { load(); }, []);
-    async function load() { const o = await db.getAll('orders'); setOrders(o.sort((a, b) => new Date(b.created_at) - new Date(a.created_at))); }
+    async function load() {
+        const [o, allItems] = await Promise.all([db.getAll('orders'), db.getAll('order_items')]);
+        const itemsByOrder = allItems.reduce((acc, item) => {
+            if (!acc[item.order_id]) acc[item.order_id] = [];
+            acc[item.order_id].push(item);
+            return acc;
+        }, {});
+        const enriched = o.map(order => ({
+            ...order,
+            items: order.items || itemsByOrder[order.id] || []
+        }));
+        setOrders(enriched.sort((a, b) => new Date(b.created_at) - new Date(a.created_at)));
+    }
 
     async function updateStatus(order, newStatus) {
-        const history = [...(order.history || []), { action: `Status alterado para: ${statusLabels[newStatus]?.l || newStatus}`, date: new Date().toISOString(), by: 'admin' }];
-        await db.put('orders', { ...order, status: newStatus, history });
+        try {
+            const history = [...(order.history || []), { action: `Status alterado para: ${statusLabels[newStatus]?.l || newStatus}`, date: new Date().toISOString(), by: user?.name || 'admin' }];
+            const { items: orderItems, ...orderRecord } = order;
+            await db.put('orders', { ...orderRecord, status: newStatus, history });
 
-        if (newStatus === 'cancelled' || newStatus === 'refunded') {
-            for (const item of (order.items || [])) {
-                const prod = await db.getById('products', item.product_id);
-                if (prod) {
-                    await db.put('products', { ...prod, stock: prod.stock + item.quantity });
-                    await db.put('inventory_movements', { product_id: item.product_id, product_name: prod.name, type: newStatus === 'refunded' ? 'refund_return' : 'cancel_return', quantity: item.quantity, stock_before: prod.stock, stock_after: prod.stock + item.quantity, reason: `${newStatus === 'refunded' ? 'Reembolso' : 'Cancelamento'} do pedido ${order.number}`, order_id: order.id, employee_id: 'admin' });
+            if (newStatus === 'cancelled' || newStatus === 'refunded') {
+                for (const item of (orderItems || [])) {
+                    const prod = await db.getById('products', item.product_id);
+                    if (prod) {
+                        await db.put('products', { ...prod, stock: prod.stock + item.quantity });
+                        await db.put('inventory_movements', {
+                            product_id: item.product_id,
+                            product_name: prod.name,
+                            type: newStatus === 'refunded' ? 'refund_return' : 'cancel_return',
+                            quantity: item.quantity,
+                            stock_before: prod.stock,
+                            stock_after: prod.stock + item.quantity,
+                            reason: `${newStatus === 'refunded' ? 'Reembolso' : 'Cancelamento'} do pedido ${order.number}`,
+                            order_id: order.id,
+                            employee_id: user?.id || null
+                        });
+                    }
+                }
+                if (newStatus === 'refunded') {
+                    await db.put('revenues', {
+                        order_id: order.id,
+                        type: 'refund',
+                        amount: -(order.total || 0),
+                        description: `Reembolso pedido ${order.number}`,
+                        source: order.channel || 'site'
+                    });
                 }
             }
-            if (newStatus === 'refunded') {
-                await db.put('revenues', { order_id: order.id, type: 'refund', amount: -(order.total || 0), description: `Reembolso pedido ${order.number}` });
+            if (newStatus === 'paid') {
+                await db.put('revenues', {
+                    order_id: order.id,
+                    type: 'sale',
+                    amount: order.total || 0,
+                    description: `Venda pedido ${order.number}`,
+                    source: order.channel || 'site'
+                });
             }
-        }
-        if (newStatus === 'paid') {
-            await db.put('revenues', { order_id: order.id, type: 'sale', amount: order.total || 0, description: `Venda pedido ${order.number}`, channel: order.channel });
-        }
 
-        await db.put('audit_log', { user_id: 'admin', action: 'order_status_change', entity_type: 'order', entity_id: order.id, details: `Pedido ${order.number}: ${newStatus}` });
-        toast.success('Status atualizado!');
-        load();
-        if (selected?.id === order.id) setSelected({ ...order, status: newStatus, history });
+            try {
+                await db.put('audit_log', {
+                    user_id: user?.id || null,
+                    action: 'order_status_change',
+                    entity_type: 'order',
+                    entity_id: String(order.id),
+                    details: `Pedido ${order.number}: ${newStatus}`
+                });
+            } catch { /* ignore audit error */ }
+            toast.success('Status atualizado!');
+            load();
+            if (selected?.id === order.id) setSelected({ ...order, status: newStatus, history });
+        } catch (err) {
+            toast.error('Erro ao atualizar pedido: ' + (err.message || ''));
+        }
     }
 
     const filtered = filter === 'all' ? orders : orders.filter(o => o.status === filter);

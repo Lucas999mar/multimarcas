@@ -33,9 +33,22 @@
 }
 
 .admin-sidebar-logo {
-    font-size: 1.3rem;
+    font-size: 1.1rem;
     font-weight: 900;
     text-decoration: none;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    white-space: nowrap;
+}
+
+.admin-sidebar-logo-img {
+    width: 34px;
+    height: 34px;
+    border-radius: 50%;
+    object-fit: cover;
+    border: 1.5px solid rgba(5, 252, 255, 0.35);
+    flex-shrink: 0;
 }
 
 .admin-sidebar-nav {

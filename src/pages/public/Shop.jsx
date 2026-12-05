@@ -129,8 +129,8 @@ export default function Shop() {
                         </div>
 
                         <div className="filter-section">
-                            <h3 className="filter-title">Compatibilidade</h3>
-                            <input type="text" className="form-input" placeholder="Ex: iPhone 15" value={filters.compatibility} onChange={e => setFilters(f => ({ ...f, compatibility: e.target.value }))} />
+                            <h3 className="filter-title">Tamanho</h3>
+                            <input type="text" className="form-input" placeholder="Ex: M, G, 42" value={filters.compatibility} onChange={e => setFilters(f => ({ ...f, compatibility: e.target.value }))} />
                         </div>
 
                         <div className="filter-section">
@@ -187,7 +187,7 @@ function ProductCard({ product }) {
             {discount > 0 && <span className="product-discount-badge">-{discount}%</span>}
             {product.stock === 0 && <span className="product-unavailable-badge">Indisponível</span>}
             <div className="product-image">
-                {product.images?.[0] ? <img src={product.images[0]} alt={product.name} /> : <div className="product-image-placeholder">📱</div>}
+                {product.images?.[0] ? <img src={product.images[0]} alt={product.name} /> : <div className="product-image-placeholder">👕</div>}
             </div>
             <div className="product-info">
                 <p className="product-brand">{product.brand}</p>

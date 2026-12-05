@@ -8,18 +8,18 @@ export function CartProvider({ children }) {
     const [coupon, setCouponState] = useState(null);
 
     useEffect(() => {
-        const stored = localStorage.getItem('hitcell_cart');
+        const stored = localStorage.getItem('multimarcas_cart');
         if (stored) {
             try { setItems(JSON.parse(stored)); } catch { /* ignore */ }
-        }
-        const storedCoupon = localStorage.getItem('hitcell_coupon');
+        };
+        const storedCoupon = localStorage.getItem('multimarcas_coupon');
         if (storedCoupon) {
             try { setCouponState(JSON.parse(storedCoupon)); } catch { /* ignore */ }
         }
     }, []);
 
     useEffect(() => {
-        localStorage.setItem('hitcell_cart', JSON.stringify(items));
+        localStorage.setItem('multimarcas_cart', JSON.stringify(items));
     }, [items]);
 
     const addItem = useCallback(async (product, quantity = 1, variation = null) => {
@@ -67,7 +67,7 @@ export function CartProvider({ children }) {
     const clearCart = useCallback(() => {
         setItems([]);
         setCouponState(null);
-        localStorage.removeItem('hitcell_coupon');
+        localStorage.removeItem('multimarcas_coupon');
     }, []);
 
     const applyCoupon = useCallback(async (code) => {
@@ -80,13 +80,13 @@ export function CartProvider({ children }) {
             throw new Error(`Compra mínima de R$ ${found.min_purchase.toFixed(2)} para usar este cupom`);
         }
         setCouponState(found);
-        localStorage.setItem('hitcell_coupon', JSON.stringify(found));
+        localStorage.setItem('multimarcas_coupon', JSON.stringify(found));
         return found;
     }, []);
 
     const removeCoupon = useCallback(() => {
         setCouponState(null);
-        localStorage.removeItem('hitcell_coupon');
+        localStorage.removeItem('multimarcas_coupon');
     }, []);
 
     const subtotal = items.reduce((sum, item) => sum + item.price * item.quantity, 0);

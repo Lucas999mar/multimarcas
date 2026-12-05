@@ -14,11 +14,20 @@ export default function AdminIntegrations() {
 
     async function loadOptions() {
         try {
-            const settings = await db.getAll('settings');
-            const integrationsSetting = settings.find(s => s.id === 'payments_integrations');
-            if (integrationsSetting?.value) {
-                setIntegrations(integrationsSetting.value);
-            }
+            const rows = await db.getAll('integrations');
+            const mp = rows.find(r => r.id === 'mercado_pago' || r.id === 'mercadopago' || r.provider === 'mercado_pago');
+            const ip = rows.find(r => r.id === 'infinity_pay' || r.id === 'infinitepay' || r.provider === 'infinity_pay');
+            setIntegrations({
+                mercado_pago: {
+                    active: !!mp?.active,
+                    public_key: mp?.keys?.public_key || '',
+                    access_token: mp?.keys?.access_token || ''
+                },
+                infinity_pay: {
+                    active: !!ip?.active,
+                    api_key: ip?.keys?.api_key || ''
+                }
+            });
         } catch (error) {
             console.error("Failed to load integrations", error);
         }
@@ -27,8 +36,33 @@ export default function AdminIntegrations() {
 
     async function saveOptions() {
         try {
-            const payload = { id: 'payments_integrations', value: integrations, type: 'json' };
-            await db.put('settings', payload);
+            await Promise.all([
+                db.put('integrations', {
+                    id: 'mercado_pago',
+                    name: 'Mercado Pago',
+                    provider: 'mercado_pago',
+                    active: !!integrations.mercado_pago.active,
+                    sandbox: true,
+                    keys: {
+                        public_key: integrations.mercado_pago.public_key || '',
+                        access_token: integrations.mercado_pago.access_token || ''
+                    },
+                    settings: {},
+                    status: integrations.mercado_pago.active ? 'connected' : 'disconnected'
+                }),
+                db.put('integrations', {
+                    id: 'infinity_pay',
+                    name: 'Infinity Pay',
+                    provider: 'infinity_pay',
+                    active: !!integrations.infinity_pay.active,
+                    sandbox: true,
+                    keys: {
+                        api_key: integrations.infinity_pay.api_key || ''
+                    },
+                    settings: {},
+                    status: integrations.infinity_pay.active ? 'connected' : 'disconnected'
+                })
+            ]);
             toast.success('Integrações salvas com sucesso!');
         } catch (error) {
             toast.error('Erro ao salvar integrações');
