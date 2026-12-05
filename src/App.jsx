@@ -33,6 +33,11 @@ import AdminSite from './pages/admin/AdminSite';
 import AdminSettings from './pages/admin/AdminSettings';
 import AdminPlaceholder from './pages/admin/AdminPlaceholder';
 import AdminIntegrations from './pages/admin/AdminIntegrations';
+import AdminLabels from './pages/admin/AdminLabels';
+import AdminSuppliers from './pages/admin/AdminSuppliers';
+import AdminEmployees from './pages/admin/AdminEmployees';
+import AdminCrediario from './pages/admin/AdminCrediario';
+import AdminExpenses from './pages/admin/AdminExpenses';
 
 function PublicLayout({ children }) {
   return (
@@ -58,17 +63,20 @@ export default function App() {
               <Route path="/admin" element={<AdminLayout />}>
                 <Route index element={<AdminDashboard />} />
                 <Route path="produtos" element={<AdminProducts />} />
+                <Route path="etiquetadora" element={<AdminLabels />} />
                 <Route path="categorias" element={<AdminCategories />} />
                 <Route path="pedidos" element={<AdminOrders />} />
                 <Route path="pos" element={<AdminPOS />} />
+                <Route path="crediario" element={<AdminCrediario />} />
                 <Route path="financeiro" element={<AdminFinancial />} />
+                <Route path="despesas" element={<AdminExpenses />} />
                 <Route path="estoque" element={<AdminStock />} />
                 <Route path="clientes" element={<AdminClients />} />
                 <Route path="site" element={<AdminSite />} />
                 <Route path="configuracoes" element={<AdminSettings />} />
-                <Route path="fornecedores" element={<AdminPlaceholder title="🏭 Fornecedores" />} />
+                <Route path="fornecedores" element={<AdminSuppliers />} />
                 <Route path="cupons" element={<AdminPlaceholder title="🏷️ Cupons" />} />
-                <Route path="funcionarios" element={<AdminPlaceholder title="👔 Funcionários" />} />
+                <Route path="funcionarios" element={<AdminEmployees />} />
                 <Route path="pagamentos" element={<AdminIntegrations />} />
               </Route>
 

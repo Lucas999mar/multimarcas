@@ -1,0 +1,378 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { createClient } from '@supabase/supabase-js';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
+let cachedEnv = null;
+function loadServerEnv() {
+    if (cachedEnv) return cachedEnv;
+    const env = { ...process.env };
+    const envPath = path.resolve(__dirname, '..', '.env');
+    if (fs.existsSync(envPath)) {
+        const lines = fs.readFileSync(envPath, 'utf8').split(/\r?\n/);
+        for (const line of lines) {
+            const trimmed = line.trim();
+            if (!trimmed || trimmed.startsWith('#')) continue;
+            const eq = trimmed.indexOf('=');
+            if (eq > 0) {
+                const k = trimmed.slice(0, eq).trim();
+                const v = trimmed.slice(eq + 1).trim().replace(/^['"]|['"]$/g, '');
+                if (!env[k]) env[k] = v;
+            }
+        }
+    }
+    cachedEnv = env;
+    return env;
+}
+
+export function getSupabaseServerClient() {
+    const env = loadServerEnv();
+    const url = env.VITE_SUPABASE_URL || env.SUPABASE_URL;
+    const key = env.SUPABASE_SERVICE_ROLE_KEY || env.VITE_SUPABASE_ANON_KEY || env.SUPABASE_ANON_KEY;
+    if (!url || !key) return null;
+    return createClient(url, key);
+}
+
+export function resolvePublicBaseUrl(req) {
+    const proto = String(req?.headers?.['x-forwarded-proto'] || 'https').split(',')[0].trim() || 'https';
+    const host = String(req?.headers?.['x-forwarded-host'] || req?.headers?.host || '').split(',')[0].trim();
+    if (host && !host.includes('127.0.0.1') && !host.includes('localhost')) {
+        return `${proto}://${host}`;
+    }
+    return 'https://www.rpmultimarca.com.br';
+}
+
+export function cleanHandle(raw = '') {
+    return String(raw || '').trim().replace(/^@|^\$/, '').replace(/\s+/g, '');
+}
+
+export async function getInfinitePayServerConfig() {
+    const sb = getSupabaseServerClient();
+    if (!sb) {
+        return { active: false, handle: '', apiKey: '', webhookUrl: '', settings: {} };
+    }
+    const { data: rows } = await sb.from('integrations').select('*');
+    const ipRow = (rows || []).find(
+        r => r.id === 'infinity_pay' || r.id === 'infinitepay' || r.provider === 'infinity_pay' || r.provider === 'infinitepay'
+    );
+    if (!ipRow) {
+        return { active: false, handle: '', apiKey: '', webhookUrl: '', settings: {} };
+    }
+    const keys = ipRow.keys || {};
+    const settings = ipRow.settings || {};
+    return {
+        active: Boolean(ipRow.active),
+        handle: cleanHandle(keys.handle || settings.handle || ''),
+        apiKey: String(keys.api_key || '').trim(),
+        webhookUrl: String(settings.webhook_url || '').trim(),
+        settings
+    };
+}
+
+export async function callInfinitePayCreateLink({
+    apiKey = '',
+    handle = '',
+    order_nsu,
+    items = [],
+    redirect_url = '',
+    webhook_url = '',
+    customer = null
+}) {
+    const cleanApiKey = String(apiKey || '').trim();
+    const cleanedHandle = cleanHandle(handle);
+    if (!cleanedHandle && !cleanApiKey) {
+        throw new Error('Configure o Handle (InfiniteTag) ou a API Key da InfinitePay nas integrações.');
+    }
+    if (!Array.isArray(items) || items.length === 0) {
+        throw new Error('Lista de itens inválida para gerar link InfinitePay.');
+    }
+
+    const payload = {
+        order_nsu: String(order_nsu || `RPM-${Date.now()}`),
+        items: items.map(it => ({
+            description: String(it.description || it.name || 'Produto RPM Multimarca').slice(0, 120),
+            price: Math.max(100, Math.round(Number(it.price || 0))),
+            quantity: Math.max(1, parseInt(it.quantity, 10) || 1)
+        }))
+    };
+
+    if (cleanedHandle) payload.handle = cleanedHandle;
+    if (redirect_url) payload.redirect_url = String(redirect_url);
+    if (webhook_url) payload.webhook_url = String(webhook_url);
+    if (customer && (customer.name || customer.email || customer.phone_number)) {
+        payload.customer = {};
+        if (customer.name) payload.customer.name = String(customer.name).slice(0, 100);
+        if (customer.email) payload.customer.email = String(customer.email).slice(0, 120);
+        if (customer.phone_number) payload.customer.phone_number = String(customer.phone_number).slice(0, 30);
+    }
+
+    const usePrivateApi = Boolean(cleanApiKey);
+    const endpoint = usePrivateApi
+        ? 'https://api.checkout.infinitepay.io/links'
+        : 'https://api.infinitepay.io/invoices/public/checkout/links';
+
+    const headers = { 'Content-Type': 'application/json' };
+    if (usePrivateApi) {
+        headers['X-Api-Key'] = cleanApiKey;
+    }
+
+    const upstream = await fetch(endpoint, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(payload)
+    });
+
+    const text = await upstream.text();
+    let data = {};
+    try {
+        data = JSON.parse(text);
+    } catch {
+        data = { raw: text };
+    }
+
+    if (!upstream.ok) {
+        const err = new Error(data?.message || data?.error || `InfinitePay HTTP ${upstream.status}`);
+        err.statusCode = upstream.status;
+        err.details = data;
+        throw err;
+    }
+
+    const url = data.url || data.link || data.checkout_url || '';
+    const slug = data.slug || data.invoice_slug || extractSlugFromUrl(url) || '';
+
+    return {
+        ok: true,
+        url,
+        slug,
+        order_nsu: payload.order_nsu,
+        raw: data
+    };
+}
+
+export function extractSlugFromUrl(url = '') {
+    try {
+        const u = new URL(url);
+        const slugParam = u.searchParams.get('slug') || u.searchParams.get('invoice_slug');
+        if (slugParam) return slugParam;
+        const segments = u.pathname.split('/').filter(Boolean);
+        return segments.length > 0 ? segments[segments.length - 1] : '';
+    } catch {
+        return '';
+    }
+}
+
+export async function callInfinitePayPaymentCheck({
+    apiKey = '',
+    handle = '',
+    order_nsu = '',
+    transaction_nsu = '',
+    slug = ''
+}) {
+    const cleanApiKey = String(apiKey || '').trim();
+    const cleanedHandle = cleanHandle(handle);
+
+    const payload = {};
+    if (cleanedHandle) payload.handle = cleanedHandle;
+    if (order_nsu) payload.order_nsu = String(order_nsu);
+    if (transaction_nsu) payload.transaction_nsu = String(transaction_nsu);
+    if (slug) payload.slug = String(slug);
+
+    const usePrivateApi = Boolean(cleanApiKey);
+    const endpoint = usePrivateApi
+        ? 'https://api.checkout.infinitepay.io/payment_check'
+        : 'https://api.infinitepay.io/invoices/public/checkout/payment_check';
+
+    const headers = { 'Content-Type': 'application/json' };
+    if (usePrivateApi) {
+        headers['X-Api-Key'] = cleanApiKey;
+    }
+
+    const upstream = await fetch(endpoint, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(payload)
+    });
+
+    const data = await upstream.json().catch(() => ({}));
+    if (!upstream.ok) {
+        const err = new Error(data?.message || data?.error || `InfinitePay HTTP ${upstream.status}`);
+        err.statusCode = upstream.status;
+        err.details = data;
+        throw err;
+    }
+
+    const paid = Boolean(data?.paid || (data?.success && Number(data?.paid_amount || 0) > 0));
+    return {
+        ok: true,
+        paid,
+        paid_amount: Number(data?.paid_amount || 0),
+        amount: Number(data?.amount || 0),
+        installments: Number(data?.installments || 1),
+        capture_method: data?.capture_method || '',
+        receipt_url: data?.receipt_url || '',
+        raw: data
+    };
+}
+
+export async function findOrderInSupabase({ orderId = '', orderNsu = '' }) {
+    const sb = getSupabaseServerClient();
+    if (!sb) return null;
+
+    if (orderId) {
+        const { data } = await sb.from('orders').select('*').eq('id', orderId).maybeSingle();
+        if (data) return data;
+    }
+    if (orderNsu) {
+        const { data } = await sb.from('orders').select('*').eq('number', orderNsu).maybeSingle();
+        if (data) return data;
+    }
+    return null;
+}
+
+export async function appendOrderHistoryLink({ orderId = '', orderNsu = '', url = '', slug = '' }) {
+    if (!url) return;
+    const sb = getSupabaseServerClient();
+    if (!sb) return;
+
+    const order = await findOrderInSupabase({ orderId, orderNsu });
+    if (!order) return;
+
+    const hist = Array.isArray(order.history) ? order.history : [];
+    const alreadySaved = hist.some(h => h?.checkout_url === url && (!slug || h?.slug === slug));
+    if (alreadySaved) return;
+
+    const nextHistory = [
+        ...hist,
+        {
+            action: 'Link InfinitePay gerado',
+            date: new Date().toISOString(),
+            by: 'infinitepay',
+            checkout_url: url,
+            slug: slug || null,
+            order_nsu: order.number
+        }
+    ];
+
+    await sb.from('orders').update({ history: nextHistory }).eq('id', order.id);
+}
+
+function mapCaptureMethodToPaymentMethod(captureMethod = '', fallback = 'infinitepay_pix') {
+    const cm = String(captureMethod || '').toLowerCase();
+    if (cm === 'pix') return 'infinitepay_pix';
+    if (cm === 'credit_card' || cm === 'credit') return 'infinitepay_credit';
+    if (cm === 'debit_card' || cm === 'debit') return 'infinitepay_debit';
+    return fallback || 'infinitepay_pix';
+}
+
+export async function settleOrderInSupabase({
+    orderNsu = '',
+    orderId = '',
+    paymentCheck = {},
+    webhookBody = null
+}) {
+    const sb = getSupabaseServerClient();
+    if (!sb) return { settled: false, order: null };
+
+    const order = await findOrderInSupabase({ orderId, orderNsu });
+    if (!order) return { settled: false, order: null };
+
+    const hist = Array.isArray(order.history) ? [...order.history] : [];
+    const captureMethod = paymentCheck.capture_method || webhookBody?.capture_method || '';
+    const resolvedMethod = mapCaptureMethodToPaymentMethod(captureMethod, order.payment_method);
+    const txNsu = webhookBody?.transaction_nsu || paymentCheck.transaction_nsu || '';
+    const slug = webhookBody?.invoice_slug || webhookBody?.slug || paymentCheck.slug || '';
+    const receiptUrl = paymentCheck.receipt_url || webhookBody?.receipt_url || '';
+    const paidBrl = paymentCheck.paid_amount
+        ? Number((Number(paymentCheck.paid_amount) / 100).toFixed(2))
+        : Number(order.total || 0);
+
+    const alreadySettled = order.status === 'paid' && order.payment_status === 'approved';
+
+    if (!alreadySettled) {
+        hist.push({
+            action: 'Pagamento confirmado automaticamente via InfinitePay',
+            date: new Date().toISOString(),
+            by: 'infinitepay',
+            order_nsu: order.number,
+            transaction_nsu: txNsu || null,
+            slug: slug || null,
+            capture_method: captureMethod || null,
+            installments: Number(paymentCheck.installments || 1),
+            paid_amount_brl: paidBrl,
+            receipt_url: receiptUrl || null
+        });
+
+        await sb
+            .from('orders')
+            .update({
+                status: 'paid',
+                payment_status: 'approved',
+                payment_method: resolvedMethod,
+                history: hist
+            })
+            .eq('id', order.id);
+    }
+
+    // Registra receita se ainda não houver lançamento de venda para este pedido
+    const { data: existingRevs } = await sb
+        .from('revenues')
+        .select('id, type')
+        .eq('order_id', order.id);
+
+    const hasSaleRevenue = (existingRevs || []).some(r => r.type === 'sale' || r.type === 'pos_sale');
+    if (!hasSaleRevenue) {
+        const revAmount = Number(order.total || paidBrl || 0);
+        await sb.from('revenues').insert([{
+            order_id: order.id,
+            type: order.channel === 'pos' ? 'pos_sale' : 'sale',
+            amount: revAmount,
+            description: `Pagamento InfinitePay pedido ${order.number}`,
+            source: order.channel === 'pos' ? 'pos_infinitepay' : 'site_infinitepay'
+        }]);
+
+        const { data: registers } = await sb.from('cash_registers').select('*');
+        const openReg = (registers || []).find(r => r.status === 'open') || (registers || [])[0];
+        if (openReg) {
+            const nextBal = Number((Number(openReg.current_balance || 0) + revAmount).toFixed(2));
+            await sb.from('cash_registers').update({ current_balance: nextBal }).eq('id', openReg.id);
+        }
+    }
+
+    // Baixa estoque se pedido de balcão foi criado aguardando pagamento (stock_deducted === false)
+    const pendingStockDeduction = hist.some(h => h?.stock_deducted === false) && !hist.some(h => h?.stock_deducted === true);
+    if (pendingStockDeduction) {
+        const { data: items } = await sb.from('order_items').select('*').eq('order_id', order.id);
+        for (const item of (items || [])) {
+            const { data: prod } = await sb.from('products').select('*').eq('id', item.product_id).maybeSingle();
+            if (prod) {
+                const stockAfter = Math.max(0, Number(prod.stock || 0) - Number(item.quantity || 1));
+                const nextSales = Number(prod.sales_count || 0) + Number(item.quantity || 1);
+                await sb.from('products').update({ stock: stockAfter, sales_count: nextSales }).eq('id', prod.id);
+                await sb.from('inventory_movements').insert([{
+                    product_id: item.product_id,
+                    product_name: prod.name,
+                    type: order.channel === 'pos' ? 'pos_sale' : 'ecommerce_sale',
+                    quantity: item.quantity,
+                    stock_before: prod.stock || 0,
+                    stock_after: stockAfter,
+                    reason: `Venda InfinitePay ${order.number}`,
+                    order_id: order.id,
+                    employee_id: null
+                }]);
+            }
+        }
+        hist.push({
+            action: 'Estoque baixado após confirmação InfinitePay',
+            date: new Date().toISOString(),
+            by: 'sistema',
+            stock_deducted: true
+        });
+        await sb.from('orders').update({ history: hist }).eq('id', order.id);
+    }
+
+    const updatedOrder = await findOrderInSupabase({ orderId: order.id });
+    return { settled: true, order: updatedOrder };
+}

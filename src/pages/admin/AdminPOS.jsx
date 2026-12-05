@@ -12,7 +12,9 @@ import {
     checkInfinitePayPayment,
     formatPaymentMethodLabel
 } from '../../utils/paymentConfig';
-import { buildPixBrCode, generateQrDataUrl } from '../../utils/pixPayload';
+import { generateQrDataUrl } from '../../utils/pixPayload';
+import { saveCrediarioAccount, buildInstallmentSchedule } from '../../utils/crediarioStore';
+import { printCompanyReceipt, downloadCompanyReceiptPdf } from '../../utils/fiscalReceipt';
 
 function playScanBeep() {
     try {
@@ -36,6 +38,12 @@ function playScanBeep() {
     }
 }
 
+function nextMonthIso() {
+    const d = new Date();
+    d.setMonth(d.getMonth() + 1);
+    return d.toISOString().slice(0, 10);
+}
+
 export default function AdminPOS() {
     const [products, setProducts] = useState([]);
     const [search, setSearch] = useState('');
@@ -43,9 +51,16 @@ export default function AdminPOS() {
     const [cart, setCart] = useState([]);
     const [customerName, setCustomerName] = useState('');
     const [customerPhone, setCustomerPhone] = useState('');
-    const [paymentMethod, setPaymentMethod] = useState('cash');
+    const [customerDoc, setCustomerDoc] = useState('');
+    const [paymentMethod, setPaymentMethod] = useState('infinitepay_pix');
     const [installments, setInstallments] = useState(1);
     const [discount, setDiscount] = useState(0);
+
+    // Crediário inputs
+    const [crediarioDownPayment, setCrediarioDownPayment] = useState(0);
+    const [crediarioInstallments, setCrediarioInstallments] = useState(3);
+    const [crediarioFirstDue, setCrediarioFirstDue] = useState(nextMonthIso());
+
     const [paymentConfig, setPaymentConfig] = useState(null);
     const [chargeModal, setChargeModal] = useState(null);
     const [generatingCharge, setGeneratingCharge] = useState(false);
@@ -53,6 +68,7 @@ export default function AdminPOS() {
     const [savingSale, setSavingSale] = useState(false);
     const [scannerOpen, setScannerOpen] = useState(false);
     const [scannerError, setScannerError] = useState('');
+    const [completedReceipt, setCompletedReceipt] = useState(null);
 
     const barcodeInputRef = useRef(null);
     const videoRef = useRef(null);
@@ -77,7 +93,7 @@ export default function AdminPOS() {
     }
 
     const paymentOptions = useMemo(
-        () => buildConfiguredPaymentOptions(paymentConfig, { includeCash: true }),
+        () => buildConfiguredPaymentOptions(paymentConfig, { includeCash: true, includeCrediario: true }),
         [paymentConfig]
     );
 
@@ -112,6 +128,36 @@ export default function AdminPOS() {
 
     const currentChargeKey = `${paymentMethod}|${paymentSummary.installments}|${paymentSummary.finalTotal}`;
     const activeCharge = chargeModal?.chargeKey === currentChargeKey ? chargeModal : null;
+
+    // Polling automático no PDV enquanto aguarda cliente pagar cobrança InfinitePay gerada
+    useEffect(() => {
+        if (!activeCharge?.orderId || activeCharge?.paidConfirmed) return;
+
+        const timer = setInterval(async () => {
+            try {
+                const latest = await db.getById('orders', activeCharge.orderId);
+                if (latest && (latest.status === 'paid' || latest.payment_status === 'approved')) {
+                    playScanBeep();
+                    toast.success(`Pagamento InfinitePay de R$ ${Number(latest.total || 0).toFixed(2)} confirmado automaticamente!`);
+                    const itemsSnapshot = [...cart];
+                    setCompletedReceipt({ order: latest, items: itemsSnapshot });
+                    setCart([]);
+                    setCustomerName('');
+                    setCustomerPhone('');
+                    setCustomerDoc('');
+                    setDiscount(0);
+                    setInstallments(1);
+                    setChargeModal(null);
+                    loadPosData();
+                    barcodeInputRef.current?.focus();
+                }
+            } catch {
+                // ignore polling error
+            }
+        }, 3500);
+
+        return () => clearInterval(timer);
+    }, [activeCharge?.orderId, activeCharge?.paidConfirmed, cart, toast]);
 
     function addToCart(product) {
         if (!product || (product.stock || 0) <= 0) {
@@ -236,77 +282,80 @@ export default function AdminPOS() {
             return;
         }
 
-        const ip = paymentConfig?.infinity_pay;
         const orderNsu = `POS${Date.now().toString(36).toUpperCase()}`;
+        const finalCustomerName = customerName.trim() || 'Consumidor Balcão';
+        const chargedTotal = paymentSummary.finalTotal;
+        const totalDiscount = Number(((Number(discount) || 0) + paymentSummary.discountAmount).toFixed(2));
         setGeneratingCharge(true);
 
         try {
-            let pixBrCode = '';
-            let pixQr = '';
-            let checkoutUrl = '';
-            let checkoutQr = '';
-            let checkoutSlug = '';
-            let notice = '';
+            // 1. Cria pedido pendente no Supabase para que o Webhook da InfinitePay possa baixar na hora
+            const pendingOrder = await db.put('orders', {
+                number: orderNsu,
+                customer_name: finalCustomerName,
+                customer_phone: customerPhone,
+                subtotal,
+                discount: totalDiscount,
+                shipping_cost: 0,
+                total: chargedTotal,
+                payment_method: paymentMethod,
+                status: 'pending_payment',
+                payment_status: 'pending',
+                channel: 'pos',
+                delivery_type: 'pickup',
+                history: [{
+                    action: `Cobrança InfinitePay gerada no balcão (${formatPaymentMethodLabel(paymentMethod)})`,
+                    date: new Date().toISOString(),
+                    by: user?.name || 'admin',
+                    gateway: 'infinitepay',
+                    installments: paymentSummary.installments,
+                    stock_deducted: false
+                }]
+            });
 
-            // 1. Se método usa Pix e chave PIX está configurada na conta, gera BR Code oficial com valor sincronizado
-            if ((paymentMethod === 'infinitepay_pix' || paymentMethod === 'pix') && accountPix.configured) {
-                pixBrCode = buildPixBrCode({
-                    pixKey: accountPix.normalizedKey,
-                    pixType: accountPix.pixType,
-                    merchantName: accountPix.receiverName,
-                    merchantCity: accountPix.receiverCity,
-                    amount: paymentSummary.finalTotal,
-                    txid: orderNsu
+            for (const item of cart) {
+                await db.put('order_items', {
+                    order_id: pendingOrder.id,
+                    product_id: item.product_id,
+                    name: item.name,
+                    price: item.price,
+                    quantity: item.quantity
                 });
-                pixQr = await generateQrDataUrl(pixBrCode, 220);
             }
 
-            // 2. Se método é InfinitePay e conta tem handle ou api_key configurada, gera Link InfinitePay oficial
-            if (paymentMethod.startsWith('infinitepay') && ip?.checkout_link_enabled !== false && (ip?.handle || ip?.api_key)) {
-                try {
-                    const linkRes = await createInfinitePayCheckout({
-                        paymentConfig,
-                        orderNumber: orderNsu,
-                        amount: paymentSummary.finalTotal,
-                        items: cart,
-                        customer: {
-                            name: customerName || 'Consumidor Balcão',
-                            phone: customerPhone || ''
-                        }
-                    });
-                    checkoutUrl = linkRes.url || '';
-                    checkoutSlug = linkRes.slug || '';
-                    if (checkoutUrl) {
-                        checkoutQr = await generateQrDataUrl(checkoutUrl, 220);
-                    }
-                } catch (ipErr) {
-                    notice = ipErr.message;
-                }
-            }
+            // 2. Gera Link Oficial da InfinitePay + Webhook
+            const linkRes = await createInfinitePayCheckout({
+                paymentConfig,
+                orderId: pendingOrder.id,
+                orderNumber: orderNsu,
+                amount: chargedTotal,
+                items: cart,
+                customer: {
+                    name: finalCustomerName,
+                    phone: customerPhone || ''
+                },
+                redirectUrl: `${window.location.origin}/pedido-confirmado/${pendingOrder.id}`
+            });
 
-            if (!pixBrCode && !checkoutUrl) {
-                toast.error(notice || 'Configure o Handle (InfiniteTag) ou a Chave PIX em Admin → Integrações para gerar a cobrança automática.');
-                setGeneratingCharge(false);
-                return;
-            }
+            const checkoutUrl = linkRes.url || '';
+            const checkoutSlug = linkRes.slug || '';
+            const checkoutQr = checkoutUrl ? await generateQrDataUrl(checkoutUrl, 220) : '';
 
             setChargeModal({
                 chargeKey: currentChargeKey,
+                orderId: pendingOrder.id,
                 orderNsu,
-                amount: paymentSummary.finalTotal,
+                amount: chargedTotal,
                 installments: paymentSummary.installments,
                 installmentValue: paymentSummary.installmentValue,
-                pixBrCode,
-                pixQr,
                 checkoutUrl,
                 checkoutQr,
                 checkoutSlug,
-                paidConfirmed: false,
-                notice
+                paidConfirmed: false
             });
-            toast.success(`Cobrança de R$ ${paymentSummary.finalTotal.toFixed(2)} gerada na conta configurada!`);
+            toast.success(`Link de pagamento InfinitePay de R$ ${chargedTotal.toFixed(2)} gerado! Aguardando pagamento...`);
         } catch (err) {
-            toast.error('Erro ao gerar cobrança: ' + (err.message || ''));
+            toast.error('Erro ao gerar cobrança InfinitePay: ' + (err.message || ''));
         } finally {
             setGeneratingCharge(false);
         }
@@ -318,16 +367,27 @@ export default function AdminPOS() {
         try {
             const check = await checkInfinitePayPayment({
                 paymentConfig,
+                order_id: activeCharge.orderId,
                 order_nsu: activeCharge.orderNsu,
                 slug: activeCharge.checkoutSlug || ''
             });
             if (check.paid) {
-                const confirmed = { ...activeCharge, paidConfirmed: true, receiptUrl: check.receipt_url || '' };
-                setChargeModal(confirmed);
-                toast.success('Pagamento confirmado na InfinitePay! Finalizando venda...');
-                await finalizeSale({ confirmedCharge: confirmed });
+                playScanBeep();
+                toast.success('Pagamento confirmado na InfinitePay e pedido baixado!');
+                const itemsSnapshot = [...cart];
+                const settledOrder = check.order || await db.getById('orders', activeCharge.orderId);
+                setCompletedReceipt({ order: settledOrder, items: itemsSnapshot });
+                setCart([]);
+                setCustomerName('');
+                setCustomerPhone('');
+                setCustomerDoc('');
+                setDiscount(0);
+                setInstallments(1);
+                setChargeModal(null);
+                loadPosData();
+                barcodeInputRef.current?.focus();
             } else {
-                toast.info('Pagamento ainda não confirmado na InfinitePay. Caso tenha recebido na maquininha/PIX, clique em Finalizar Venda.');
+                toast.info('Pagamento ainda aguardando confirmação na InfinitePay. Caso tenha passado na maquininha presencial, use Finalizar Venda Manual.');
             }
         } catch (err) {
             toast.error(err.message || 'Erro ao consultar pagamento na InfinitePay');
@@ -337,6 +397,7 @@ export default function AdminPOS() {
     }
 
     async function syncOpenCashRegister(paidAmount) {
+        if (!paidAmount || paidAmount <= 0) return;
         try {
             const registers = await db.getAll('cash_registers');
             const openReg = registers.find(r => r.status === 'open') || registers[0];
@@ -348,59 +409,94 @@ export default function AdminPOS() {
                 });
             }
         } catch {
-            // Non-fatal if no cash register row
+            // Non-fatal
         }
     }
 
-    async function finalizeSale(opts = {}) {
+    async function finalizeSale() {
         if (cart.length === 0) { toast.error('Adicione produtos'); return; }
         const finalCustomerName = customerName.trim() || 'Consumidor Balcão';
+        const chargedTotal = paymentSummary.finalTotal;
+        const totalDiscount = Number(((Number(discount) || 0) + paymentSummary.discountAmount).toFixed(2));
+        const itemsSnapshot = [...cart];
+
+        if (paymentMethod === 'crediario') {
+            const down = Math.max(0, Number(crediarioDownPayment) || 0);
+            if (down >= chargedTotal) {
+                toast.error('Para crediário, a entrada deve ser menor que o valor total.');
+                return;
+            }
+        }
 
         setSavingSale(true);
         try {
-            const resolvedCharge = opts?.confirmedCharge || activeCharge;
-            const orderNum = resolvedCharge?.orderNsu || `POS${Date.now().toString(36).toUpperCase()}`;
-            const chargedTotal = paymentSummary.finalTotal;
-            const totalDiscount = Number(((Number(discount) || 0) + paymentSummary.discountAmount).toFixed(2));
+            const isCrediario = paymentMethod === 'crediario';
+            const downPayment = isCrediario ? Math.max(0, Number(crediarioDownPayment) || 0) : 0;
+            const orderNum = activeCharge?.orderNsu || `POS${Date.now().toString(36).toUpperCase()}`;
             const accountSummary = paymentMethod.startsWith('infinitepay')
                 ? `InfinitePay${accountPix.infinitePayHandle ? ` (@${accountPix.infinitePayHandle})` : ''}${paymentSummary.installments > 1 ? ` ${paymentSummary.installments}x` : ''}`
                 : formatPaymentMethodLabel(paymentMethod);
 
-            const order = await db.put('orders', {
-                number: orderNum,
-                customer_name: finalCustomerName,
-                customer_phone: customerPhone,
-                subtotal,
-                discount: totalDiscount,
-                shipping_cost: 0,
-                total: chargedTotal,
-                payment_method: paymentMethod,
-                status: 'paid',
-                payment_status: 'approved',
-                channel: 'pos',
-                delivery_type: 'pickup',
-                history: [{
-                    action: `Venda no balcão (${accountSummary})`,
-                    date: new Date().toISOString(),
-                    by: user?.name || 'admin',
-                    gateway: paymentMethod.startsWith('infinitepay') ? 'infinitepay' : 'store',
-                    installments: paymentSummary.installments,
-                    charged_total: chargedTotal,
-                    infinitepay_handle: accountPix.infinitePayHandle || null,
-                    pix_key_used: accountPix.configured ? accountPix.normalizedKey : null,
-                    checkout_url: resolvedCharge?.checkoutUrl || null,
-                    order_nsu: resolvedCharge?.orderNsu || orderNum
-                }]
-            });
+            let savedOrder = null;
+            let needItemsInsert = true;
+
+            if (activeCharge?.orderId) {
+                const existingPending = await db.getById('orders', activeCharge.orderId);
+                if (existingPending) {
+                    needItemsInsert = false;
+                    const hist = [...(existingPending.history || []), {
+                        action: `Recebimento confirmado no balcão (${accountSummary})`,
+                        date: new Date().toISOString(),
+                        by: user?.name || 'admin',
+                        stock_deducted: true
+                    }];
+                    savedOrder = await db.put('orders', {
+                        ...existingPending,
+                        status: 'paid',
+                        payment_status: 'approved',
+                        history: hist
+                    });
+                }
+            }
+
+            if (!savedOrder) {
+                savedOrder = await db.put('orders', {
+                    number: orderNum,
+                    customer_name: finalCustomerName,
+                    customer_phone: customerPhone,
+                    subtotal,
+                    discount: totalDiscount,
+                    shipping_cost: 0,
+                    total: chargedTotal,
+                    payment_method: paymentMethod,
+                    status: isCrediario ? 'delivered' : 'paid',
+                    payment_status: isCrediario ? 'pending' : 'approved',
+                    channel: 'pos',
+                    delivery_type: 'pickup',
+                    history: [{
+                        action: isCrediario
+                            ? `Venda Balcão no Crediário (${crediarioInstallments}x)`
+                            : `Venda no balcão (${accountSummary})`,
+                        date: new Date().toISOString(),
+                        by: user?.name || 'admin',
+                        gateway: paymentMethod.startsWith('infinitepay') ? 'infinitepay' : (isCrediario ? 'crediario' : 'store'),
+                        installments: isCrediario ? crediarioInstallments : paymentSummary.installments,
+                        charged_total: chargedTotal,
+                        infinitepay_handle: accountPix.infinitePayHandle || null
+                    }]
+                });
+            }
 
             for (const item of cart) {
-                await db.put('order_items', {
-                    order_id: order.id,
-                    product_id: item.product_id,
-                    name: item.name,
-                    price: item.price,
-                    quantity: item.quantity
-                });
+                if (needItemsInsert) {
+                    await db.put('order_items', {
+                        order_id: savedOrder.id,
+                        product_id: item.product_id,
+                        name: item.name,
+                        price: item.price,
+                        quantity: item.quantity
+                    });
+                }
                 const prod = await db.getById('products', item.product_id);
                 if (prod) {
                     const stockAfter = Math.max(0, prod.stock - item.quantity);
@@ -413,37 +509,74 @@ export default function AdminPOS() {
                         stock_before: prod.stock,
                         stock_after: stockAfter,
                         reason: `Venda balcão ${orderNum} (${accountSummary})`,
-                        order_id: order.id,
+                        order_id: savedOrder.id,
                         employee_id: user?.id || null
                     });
                 }
             }
 
-            await db.put('revenues', {
-                order_id: order.id,
-                type: 'pos_sale',
-                amount: chargedTotal,
-                description: `Venda balcão ${orderNum} — ${accountSummary}`,
-                source: paymentMethod.startsWith('infinitepay') ? 'pos_infinitepay' : 'pos'
-            });
-
-            await syncOpenCashRegister(chargedTotal);
+            if (isCrediario) {
+                const financed = Number((chargedTotal - downPayment).toFixed(2));
+                const schedule = buildInstallmentSchedule({
+                    financedAmount: financed,
+                    count: crediarioInstallments,
+                    firstDueDate: crediarioFirstDue
+                });
+                await saveCrediarioAccount({
+                    order_id: savedOrder.id,
+                    order_number: orderNum,
+                    customer_name: finalCustomerName,
+                    customer_phone: customerPhone,
+                    customer_document: customerDoc,
+                    description: itemsSnapshot.map(i => `${i.quantity}x ${i.name}`).join(', '),
+                    total_amount: chargedTotal,
+                    down_payment: downPayment,
+                    financed_amount: financed,
+                    created_by: user?.name || 'admin',
+                    installments: schedule
+                });
+                if (downPayment > 0) {
+                    await db.put('revenues', {
+                        order_id: savedOrder.id,
+                        type: 'pos_sale',
+                        amount: downPayment,
+                        description: `Entrada crediário ${orderNum} (${finalCustomerName})`,
+                        source: 'crediario'
+                    });
+                    await syncOpenCashRegister(downPayment);
+                }
+            } else {
+                const existingRevs = await db.query('revenues', r => r.order_id === savedOrder.id && (r.type === 'sale' || r.type === 'pos_sale'));
+                if (existingRevs.length === 0) {
+                    await db.put('revenues', {
+                        order_id: savedOrder.id,
+                        type: 'pos_sale',
+                        amount: chargedTotal,
+                        description: `Venda balcão ${orderNum} — ${accountSummary}`,
+                        source: paymentMethod.startsWith('infinitepay') ? 'pos_infinitepay' : 'pos'
+                    });
+                    await syncOpenCashRegister(chargedTotal);
+                }
+            }
 
             try {
                 await db.put('audit_log', {
                     user_id: user?.id || null,
                     action: 'pos_sale',
                     entity_type: 'order',
-                    entity_id: String(order.id),
+                    entity_id: String(savedOrder.id),
                     details: `Venda balcão ${orderNum} (${accountSummary}): R$ ${chargedTotal.toFixed(2)}`
                 });
-            } catch { /* ignore audit error */ }
+            } catch { /* ignore audit */ }
 
-            toast.success(`Venda ${orderNum} finalizada e sincronizada! Total pago: R$ ${chargedTotal.toFixed(2)}`);
+            toast.success(`Venda ${orderNum} finalizada! Total: R$ ${chargedTotal.toFixed(2)}`);
+            setCompletedReceipt({ order: savedOrder, items: itemsSnapshot });
             setCart([]);
             setCustomerName('');
             setCustomerPhone('');
+            setCustomerDoc('');
             setDiscount(0);
+            setCrediarioDownPayment(0);
             setInstallments(1);
             setChargeModal(null);
             loadPosData();
@@ -457,7 +590,7 @@ export default function AdminPOS() {
 
     const ipActive = Boolean(paymentConfig?.infinity_pay?.active);
     const maxInst = paymentConfig?.infinity_pay?.max_installments || 12;
-    const showsInfinitePayBox = paymentMethod.startsWith('infinitepay') || (paymentMethod === 'pix' && accountPix.configured);
+    const isInfinitePayMethod = paymentMethod.startsWith('infinitepay');
 
     return (
         <div className="animate-fade">
@@ -465,33 +598,32 @@ export default function AdminPOS() {
                 <h1 style={{ fontSize: '1.5rem', fontWeight: 800, margin: 0 }}>💰 Venda no Balcão (PDV)</h1>
 
                 <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', background: 'var(--black-card)', border: '1px solid var(--gray-800)', padding: '8px 14px', borderRadius: 12, fontSize: '0.82rem' }}>
-                    {ipActive || accountPix.configured ? (
+                    {ipActive || accountPix.infinitePayHandle ? (
                         <>
-                            <span style={{ color: 'var(--green)', fontWeight: 700 }}>● Conta Sincronizada:</span>
+                            <span style={{ color: 'var(--green)', fontWeight: 700 }}>● InfinitePay Conectada:</span>
                             <span style={{ color: 'var(--gray-200)' }}>
                                 {accountPix.infinitePayHandle ? `@${accountPix.infinitePayHandle}` : accountPix.receiverName}
-                                {accountPix.configured ? ` • PIX ${accountPix.pixType}` : ''}
                             </span>
                         </>
                     ) : (
-                        <span style={{ color: 'var(--yellow)' }}>⚠️ Conta recebedora ainda não configurada</span>
+                        <span style={{ color: 'var(--yellow)' }}>⚠️ Configure sua conta InfinitePay</span>
                     )}
                     <Link to="/admin/pagamentos" style={{ color: '#60a5fa', fontWeight: 600, textDecoration: 'none' }}>
-                        Configurar Conta →
+                        Configurar →
                     </Link>
                 </div>
             </div>
 
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 420px', gap: 20 }} className="cart-layout">
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 430px', gap: 20 }} className="cart-layout">
                 <div>
-                    {/* Barra dedicada de Leitor / Código de Barras */}
+                    {/* Leitor de Código de Barras sincronizado com Etiquetadora */}
                     <div style={{ display: 'flex', gap: 8, marginBottom: 12, flexWrap: 'wrap' }}>
-                        <div style={{ flex: 1, minWidth: 220, position: 'relative' }}>
+                        <div style={{ flex: 1, minWidth: 220 }}>
                             <input
                                 ref={barcodeInputRef}
                                 type="text"
                                 className="form-input"
-                                placeholder="║▌ Bipar código de barras ou digitar código + Enter..."
+                                placeholder="║▌ Bipar código de barras da etiqueta ou digitar código + Enter..."
                                 value={barcodeInput}
                                 onChange={e => setBarcodeInput(e.target.value)}
                                 onKeyDown={e => {
@@ -519,9 +651,11 @@ export default function AdminPOS() {
                         >
                             📷 Câmera
                         </button>
+                        <Link to="/admin/etiquetadora" className="btn btn-secondary" title="Abrir módulo da etiquetadora">
+                            🏷️ Etiquetas
+                        </Link>
                     </div>
 
-                    {/* Filtro lateral de produtos */}
                     <input
                         type="text"
                         className="form-input"
@@ -612,9 +746,17 @@ export default function AdminPOS() {
                             placeholder="Nome do cliente (ou Consumidor Balcão)"
                         />
                     </div>
-                    <div className="form-group">
-                        <label className="form-label">Telefone / WhatsApp</label>
-                        <input type="tel" className="form-input" value={customerPhone} onChange={e => setCustomerPhone(e.target.value)} />
+                    <div className="form-row">
+                        <div className="form-group">
+                            <label className="form-label">Telefone / WhatsApp</label>
+                            <input type="tel" className="form-input" value={customerPhone} onChange={e => setCustomerPhone(e.target.value)} />
+                        </div>
+                        {paymentMethod === 'crediario' && (
+                            <div className="form-group">
+                                <label className="form-label">CPF Cliente</label>
+                                <input type="text" className="form-input" value={customerDoc} onChange={e => setCustomerDoc(e.target.value)} />
+                            </div>
+                        )}
                     </div>
 
                     {cart.length === 0 ? (
@@ -689,6 +831,28 @@ export default function AdminPOS() {
                                 </select>
                             </div>
                         )}
+
+                        {paymentMethod === 'crediario' && (
+                            <div style={{ padding: 12, borderRadius: 10, border: '1px solid rgba(234,179,8,0.35)', background: 'rgba(234,179,8,0.08)', marginBottom: 12 }}>
+                                <div style={{ fontWeight: 700, fontSize: '0.82rem', color: 'var(--yellow)', marginBottom: 8 }}>
+                                    📒 Condições do Crediário
+                                </div>
+                                <div className="form-row">
+                                    <div className="form-group" style={{ marginBottom: 8 }}>
+                                        <label className="form-label">Entrada (R$)</label>
+                                        <input type="number" step="0.01" min="0" className="form-input" value={crediarioDownPayment} onChange={e => setCrediarioDownPayment(parseFloat(e.target.value) || 0)} />
+                                    </div>
+                                    <div className="form-group" style={{ marginBottom: 8 }}>
+                                        <label className="form-label">Parcelas</label>
+                                        <input type="number" min="1" max="24" className="form-input" value={crediarioInstallments} onChange={e => setCrediarioInstallments(Math.max(1, parseInt(e.target.value, 10) || 1))} />
+                                    </div>
+                                </div>
+                                <div className="form-group" style={{ marginBottom: 0 }}>
+                                    <label className="form-label">1º Vencimento</label>
+                                    <input type="date" className="form-input" value={crediarioFirstDue} onChange={e => setCrediarioFirstDue(e.target.value)} />
+                                </div>
+                            </div>
+                        )}
                     </div>
 
                     {/* Totais Sincronizados */}
@@ -716,7 +880,7 @@ export default function AdminPOS() {
                             </div>
                         )}
                         <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 800, fontSize: '1.28rem', marginTop: 8 }}>
-                            <span>Total a Receber</span>
+                            <span>Total</span>
                             <span style={{ color: 'var(--green)' }}>R$ {paymentSummary.finalTotal.toFixed(2)}</span>
                         </div>
                         {paymentMethod === 'infinitepay_credit' && paymentSummary.installments > 1 && (
@@ -726,60 +890,40 @@ export default function AdminPOS() {
                         )}
                     </div>
 
-                    {/* Bloco de Cobrança Direta na Conta Configurada (InfinitePay / PIX) */}
-                    {showsInfinitePayBox && cart.length > 0 && (
+                    {/* Bloco de Cobrança InfinitePay no Balcão (com confirmação automática via Webhook) */}
+                    {isInfinitePayMethod && cart.length > 0 && (
                         <div style={{ marginTop: 14, padding: 12, borderRadius: 12, border: '1px solid rgba(59,130,246,0.35)', background: 'rgba(37,99,235,0.08)' }}>
                             <div style={{ fontSize: '0.8rem', fontWeight: 700, marginBottom: 6, color: '#93c5fd' }}>
-                                {paymentMethod.startsWith('infinitepay') ? '⚡ Cobrança InfinitePay na Conta Configurada' : '📱 QR Code PIX da Conta'}
+                                ⚡ Cobrança InfinitePay ({formatPaymentMethodLabel(paymentMethod)})
                             </div>
-                            {!accountPix.configured && !accountPix.infinitePayHandle && !paymentConfig?.infinity_pay?.api_key ? (
-                                <p style={{ fontSize: '0.78rem', color: 'var(--gray-400)', margin: '4px 0 8px' }}>
-                                    Cadastre seu Handle InfinitePay ou Chave PIX em <Link to="/admin/pagamentos" style={{ color: '#60a5fa' }}>Integrações</Link> para gerar o QR Code e link automaticamente.
-                                </p>
-                            ) : (
-                                <button
-                                    type="button"
-                                    className="btn btn-secondary btn-sm btn-full"
-                                    onClick={handleGenerateCharge}
-                                    disabled={generatingCharge}
-                                >
-                                    {generatingCharge ? '⏳ Gerando...' : `📲 Gerar QR / Link R$ ${paymentSummary.finalTotal.toFixed(2)}`}
-                                </button>
-                            )}
+                            <button
+                                type="button"
+                                className="btn btn-secondary btn-sm btn-full"
+                                onClick={handleGenerateCharge}
+                                disabled={generatingCharge}
+                            >
+                                {generatingCharge ? '⏳ Gerando link InfinitePay...' : `📲 Gerar QR & Link InfinitePay — R$ ${paymentSummary.finalTotal.toFixed(2)}`}
+                            </button>
 
                             {activeCharge && (
                                 <div style={{ marginTop: 12, textAlign: 'center', background: 'rgba(0,0,0,0.45)', borderRadius: 10, padding: 12 }}>
-                                    {activeCharge.pixQr && (
-                                        <div style={{ marginBottom: 10 }}>
-                                            <div style={{ fontSize: '0.76rem', color: 'var(--green)', fontWeight: 700, marginBottom: 6 }}>
-                                                PIX Copia e Cola ({accountPix.receiverName})
-                                            </div>
-                                            <img src={activeCharge.pixQr} alt="QR Code PIX" style={{ width: 170, height: 170, borderRadius: 8, background: '#fff', padding: 6 }} />
-                                            <div style={{ display: 'flex', gap: 6, marginTop: 8 }}>
-                                                <input type="text" className="form-input" value={activeCharge.pixBrCode} readOnly style={{ fontSize: '0.72rem' }} />
-                                                <button type="button" className="btn btn-secondary btn-sm" onClick={() => { navigator.clipboard.writeText(activeCharge.pixBrCode); toast.success('PIX copiado!'); }}>Copiar</button>
-                                            </div>
-                                        </div>
+                                    <div style={{ fontSize: '0.76rem', color: 'var(--yellow)', fontWeight: 700, marginBottom: 8 }}>
+                                        ⏳ Aguardando confirmação automática (Pedido {activeCharge.orderNsu})
+                                    </div>
+                                    {activeCharge.checkoutQr && (
+                                        <img src={activeCharge.checkoutQr} alt="QR InfinitePay" style={{ width: 170, height: 170, borderRadius: 8, background: '#fff', padding: 6, marginBottom: 8 }} />
                                     )}
-
-                                    {activeCharge.checkoutUrl && (
-                                        <div style={{ marginTop: activeCharge.pixQr ? 12 : 0 }}>
-                                            {!activeCharge.pixQr && activeCharge.checkoutQr && (
-                                                <img src={activeCharge.checkoutQr} alt="QR InfinitePay" style={{ width: 170, height: 170, borderRadius: 8, background: '#fff', padding: 6, marginBottom: 8 }} />
-                                            )}
-                                            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', justifyContent: 'center' }}>
-                                                <a href={activeCharge.checkoutUrl} target="_blank" rel="noopener noreferrer" className="btn btn-primary btn-sm">
-                                                    ↗️ Abrir InfinitePay
-                                                </a>
-                                                <button type="button" className="btn btn-secondary btn-sm" onClick={() => { navigator.clipboard.writeText(activeCharge.checkoutUrl); toast.success('Link copiado!'); }}>
-                                                    Copiar Link
-                                                </button>
-                                                <button type="button" className="btn btn-success btn-sm" onClick={handleVerifyInfinitePayCharge} disabled={checkingCharge}>
-                                                    {checkingCharge ? '⏳...' : '🔄 Verificar Status'}
-                                                </button>
-                                            </div>
-                                        </div>
-                                    )}
+                                    <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', justifyContent: 'center' }}>
+                                        <a href={activeCharge.checkoutUrl} target="_blank" rel="noopener noreferrer" className="btn btn-primary btn-sm">
+                                            ↗️ Abrir Link InfinitePay
+                                        </a>
+                                        <button type="button" className="btn btn-secondary btn-sm" onClick={() => { navigator.clipboard.writeText(activeCharge.checkoutUrl); toast.success('Link copiado!'); }}>
+                                            Copiar Link
+                                        </button>
+                                        <button type="button" className="btn btn-success btn-sm" onClick={handleVerifyInfinitePayCharge} disabled={checkingCharge}>
+                                            {checkingCharge ? '⏳...' : '🔄 Verificar Agora'}
+                                        </button>
+                                    </div>
                                 </div>
                             )}
                         </div>
@@ -789,15 +933,66 @@ export default function AdminPOS() {
                         type="button"
                         className="btn btn-primary btn-full btn-lg"
                         style={{ marginTop: 16 }}
-                        onClick={() => finalizeSale()}
+                        onClick={finalizeSale}
                         disabled={cart.length === 0 || savingSale}
                     >
-                        {savingSale ? '⏳ Salvando venda...' : `✅ Finalizar Venda – R$ ${paymentSummary.finalTotal.toFixed(2)}`}
+                        {savingSale
+                            ? '⏳ Salvando venda...'
+                            : (isInfinitePayMethod
+                                ? `✅ Confirmar Manual (Maquininha) – R$ ${paymentSummary.finalTotal.toFixed(2)}`
+                                : `✅ Finalizar Venda – R$ ${paymentSummary.finalTotal.toFixed(2)}`)}
                     </button>
                 </div>
             </div>
 
-            {/* Modal de Scanner de Código de Barras pela Câmera */}
+            {/* Modal Cupom da Empresa após Finalização */}
+            {completedReceipt && (
+                <div className="modal-overlay" onClick={() => setCompletedReceipt(null)}>
+                    <div className="modal" onClick={e => e.stopPropagation()}>
+                        <div className="modal-header">
+                            <h3 className="modal-title">🧾 Venda Concluída — {completedReceipt.order.number}</h3>
+                            <button className="modal-close" onClick={() => setCompletedReceipt(null)}>✕</button>
+                        </div>
+                        <div className="modal-body" style={{ textAlign: 'center' }}>
+                            <div style={{ fontSize: '3rem', marginBottom: 8 }}>✅</div>
+                            <p style={{ fontWeight: 700, fontSize: '1.1rem', marginBottom: 4 }}>
+                                R$ {Number(completedReceipt.order.total || 0).toFixed(2)} — {formatPaymentMethodLabel(completedReceipt.order.payment_method)}
+                            </p>
+                            <p style={{ color: 'var(--gray-400)', fontSize: '0.86rem', marginBottom: 20 }}>
+                                Venda sincronizada no financeiro e estoque. Deseja emitir o cupom da empresa?
+                            </p>
+                            <div style={{ display: 'flex', gap: 10, justifyContent: 'center', flexWrap: 'wrap' }}>
+                                <button
+                                    type="button"
+                                    className="btn btn-primary"
+                                    onClick={() => printCompanyReceipt({ order: completedReceipt.order, items: completedReceipt.items, widthMm: 80 }).catch(e => toast.error(e.message))}
+                                >
+                                    🖨️ Imprimir Cupom (80mm)
+                                </button>
+                                <button
+                                    type="button"
+                                    className="btn btn-secondary"
+                                    onClick={() => printCompanyReceipt({ order: completedReceipt.order, items: completedReceipt.items, widthMm: 58 }).catch(e => toast.error(e.message))}
+                                >
+                                    🖨️ Cupom 58mm
+                                </button>
+                                <button
+                                    type="button"
+                                    className="btn btn-secondary"
+                                    onClick={() => downloadCompanyReceiptPdf({ order: completedReceipt.order, items: completedReceipt.items }).catch(e => toast.error(e.message))}
+                                >
+                                    📄 Baixar Cupom PDF
+                                </button>
+                            </div>
+                        </div>
+                        <div className="modal-footer">
+                            <button type="button" className="btn btn-primary" onClick={() => setCompletedReceipt(null)}>Nova Venda</button>
+                        </div>
+                    </div>
+                </div>
+            )}
+
+            {/* Modal Scanner Câmera */}
             {scannerOpen && (
                 <div className="modal-overlay" onClick={stopCameraScanner}>
                     <div className="modal" onClick={e => e.stopPropagation()}>
@@ -811,7 +1006,7 @@ export default function AdminPOS() {
                                 <p style={{ color: 'var(--red)', fontSize: '0.85rem', marginTop: 12 }}>{scannerError}</p>
                             ) : (
                                 <p style={{ color: 'var(--gray-400)', fontSize: '0.85rem', marginTop: 12 }}>
-                                    Aponte a câmera para o código de barras do produto.
+                                    Aponte a câmera para o código de barras impresso na etiqueta.
                                 </p>
                             )}
                         </div>

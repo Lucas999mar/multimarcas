@@ -4,6 +4,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import checkoutHandler from './api/infinitepay-checkout.js';
 import checkHandler from './api/infinitepay-check.js';
+import webhookHandler from './api/infinitepay-webhook.js';
+import testHandler from './api/infinitepay-test.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -29,6 +31,13 @@ const MIME_TYPES = {
     '.mp4': 'video/mp4',
     '.webm': 'video/webm',
     '.txt': 'text/plain; charset=utf-8'
+};
+
+const API_ROUTES = {
+    '/api/infinitepay-checkout': checkoutHandler,
+    '/api/infinitepay-check': checkHandler,
+    '/api/infinitepay-webhook': webhookHandler,
+    '/api/infinitepay-test': testHandler
 };
 
 function readJsonBody(req) {
@@ -114,14 +123,16 @@ const server = http.createServer(async (req, res) => {
             return;
         }
 
-        if (pathname === '/api/infinitepay-checkout' || pathname === '/api/infinitepay-check') {
+        if (API_ROUTES[pathname]) {
             req.body = await readJsonBody(req);
             const wrappedRes = adaptResponse(res);
-            if (pathname === '/api/infinitepay-checkout') {
-                await checkoutHandler(req, wrappedRes);
-            } else {
-                await checkHandler(req, wrappedRes);
-            }
+            await API_ROUTES[pathname](req, wrappedRes);
+            return;
+        }
+
+        if (pathname.startsWith('/api/')) {
+            res.writeHead(404, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ error: 'Endpoint de API não encontrado' }));
             return;
         }
 

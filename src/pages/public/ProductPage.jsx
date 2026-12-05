@@ -5,10 +5,13 @@ import { useCart } from '../../contexts/CartContext';
 import { useAuth } from '../../contexts/AuthContext';
 import { useToast } from '../../contexts/ToastContext';
 import { DEFAULT_COMPANY_SETTINGS, fetchCompanySettings, buildWhatsAppUrl } from '../../utils/companySettings';
+import { loadProductPhotoColorsMap } from '../../utils/productMedia';
 
 export default function ProductPage() {
     const { id } = useParams();
     const [product, setProduct] = useState(null);
+    const [photoEntries, setPhotoEntries] = useState([]);
+    const [activeImageIndex, setActiveImageIndex] = useState(0);
     const [category, setCategory] = useState(null);
     const [related, setRelated] = useState([]);
     const [selectedColor, setSelectedColor] = useState('');
@@ -40,9 +43,17 @@ export default function ProductPage() {
 
     async function loadProduct() {
         setLoading(true);
-        const prod = await db.getById('products', id);
+        const [prod, photoMap] = await Promise.all([
+            db.getById('products', id),
+            loadProductPhotoColorsMap()
+        ]);
         if (!prod) { setLoading(false); return; }
         setProduct(prod);
+        const rawImgs = Array.isArray(prod.images) ? prod.images : [];
+        const mapped = photoMap.get(String(prod.id)) || [];
+        const colorByUrl = new Map(mapped.map(e => [e.url, e.color || '']));
+        setPhotoEntries(rawImgs.map(url => ({ url, color: colorByUrl.get(url) || '' })));
+        setActiveImageIndex(0);
         setSelectedColor(prod.colors?.[0] || '');
         if (prod.category_id) {
             const cat = await db.getById('categories', prod.category_id);
@@ -107,12 +118,49 @@ export default function ProductPage() {
                 <div>
                     <div style={{ background: 'var(--black-card)', border: '1px solid var(--gray-800)', borderRadius: 'var(--radius-xl)', height: 400, display: 'flex', alignItems: 'center', justifyContent: 'center', overflow: 'hidden', position: 'relative' }}>
                         {discount > 0 && <span className="product-discount-badge" style={{ fontSize: '1rem', padding: '6px 14px' }}>-{discount}%</span>}
-                        {product.images?.[0] ? (
-                            <img src={product.images[0]} alt={product.name} style={{ maxWidth: '100%', maxHeight: '100%', objectFit: 'contain' }} />
+                        {product.images?.[activeImageIndex] || product.images?.[0] ? (
+                            <img src={product.images?.[activeImageIndex] || product.images?.[0]} alt={product.name} style={{ maxWidth: '100%', maxHeight: '100%', objectFit: 'contain' }} />
                         ) : (
                             <div style={{ fontSize: '8rem', opacity: 0.15 }}>👔</div>
                         )}
                     </div>
+                    {product.images?.length > 1 && (
+                        <div style={{ display: 'flex', gap: 10, marginTop: 12, flexWrap: 'wrap' }}>
+                            {product.images.map((imgUrl, idx) => {
+                                const entryColor = photoEntries[idx]?.color;
+                                const isActive = idx === activeImageIndex;
+                                return (
+                                    <button
+                                        key={`${idx}-${imgUrl.slice(0, 18)}`}
+                                        type="button"
+                                        onClick={() => {
+                                            setActiveImageIndex(idx);
+                                            if (entryColor) setSelectedColor(entryColor);
+                                        }}
+                                        style={{
+                                            width: 68,
+                                            height: 68,
+                                            padding: 2,
+                                            borderRadius: 10,
+                                            border: isActive ? '2px solid var(--red)' : '1px solid var(--gray-800)',
+                                            background: 'var(--black-card)',
+                                            cursor: 'pointer',
+                                            position: 'relative',
+                                            overflow: 'hidden'
+                                        }}
+                                        title={entryColor || `Foto ${idx + 1}`}
+                                    >
+                                        <img src={imgUrl} alt={`${product.name} ${idx + 1}`} style={{ width: '100%', height: '100%', objectFit: 'cover', borderRadius: 8 }} />
+                                        {entryColor && (
+                                            <span style={{ position: 'absolute', bottom: 2, left: 2, right: 2, background: 'rgba(0,0,0,0.75)', color: '#fff', fontSize: '0.62rem', padding: '1px 3px', borderRadius: 4, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                                {entryColor}
+                                            </span>
+                                        )}
+                                    </button>
+                                );
+                            })}
+                        </div>
+                    )}
                 </div>
 
                 {/* Info */}
@@ -139,7 +187,11 @@ export default function ProductPage() {
                             <label className="form-label">Cor: {selectedColor}</label>
                             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                                 {product.colors.map(c => (
-                                    <button key={c} onClick={() => setSelectedColor(c)}
+                                    <button key={c} onClick={() => {
+                                        setSelectedColor(c);
+                                        const matchIdx = photoEntries.findIndex(pe => pe.color?.trim().toLowerCase() === c.trim().toLowerCase());
+                                        if (matchIdx >= 0) setActiveImageIndex(matchIdx);
+                                    }}
                                         className={`btn btn-sm ${selectedColor === c ? 'btn-primary' : 'btn-secondary'}`}
                                     >{c}</button>
                                 ))}

@@ -3,7 +3,7 @@ import { DEFAULT_COMPANY_SETTINGS } from './companySettings.js';
 import { detectPixType, normalizePixKey } from './pixPayload.js';
 
 export const DEFAULT_INFINITEPAY_CONFIG = {
-    active: false,
+    active: true,
     handle: '',
     api_key: '',
     client_id: '',
@@ -19,7 +19,7 @@ export const DEFAULT_INFINITEPAY_CONFIG = {
     infinitetap_enabled: false,
     max_installments: 12,
     pix_discount_percent: 0,
-    credit_fee_mode: 'merchant', // 'merchant' = lojista absorve | 'buyer' = cliente paga acréscimo
+    credit_fee_mode: 'merchant',
     credit_fee_percent: 0,
     credit_installment_fee_percent: 0,
     webhook_url: ''
@@ -31,23 +31,26 @@ export function cleanInfinitePayHandle(raw = '') {
     return String(raw || '').trim().replace(/^@|^\$/, '').replace(/\s+/g, '');
 }
 
+export function getDefaultWebhookUrl() {
+    if (typeof window !== 'undefined' && window.location?.origin) {
+        if (!window.location.origin.includes('localhost') && !window.location.origin.includes('127.0.0.1')) {
+            return `${window.location.origin}/api/infinitepay-webhook`;
+        }
+    }
+    return 'https://www.rpmultimarca.com.br/api/infinitepay-webhook';
+}
+
 export function normalizeIntegrationsData(rows = [], company = {}) {
-    const mpRow = rows.find(r => r.id === 'mercado_pago' || r.id === 'mercadopago' || r.provider === 'mercado_pago');
-    const ipRow = rows.find(r => r.id === 'infinity_pay' || r.id === 'infinitepay' || r.provider === 'infinity_pay' || r.provider === 'infinitepay');
+    const ipRow = rows.find(
+        r => r.id === 'infinity_pay' || r.id === 'infinitepay' || r.provider === 'infinity_pay' || r.provider === 'infinitepay'
+    );
 
     const ipKeys = ipRow?.keys || ipRow || {};
     const ipSettings = ipRow?.settings || ipRow || {};
 
     return {
-        mercado_pago: {
-            active: Boolean(mpRow?.active),
-            public_key: mpRow?.keys?.public_key || mpRow?.public_key || '',
-            access_token: mpRow?.keys?.access_token || mpRow?.access_token || '',
-            pix_enabled: mpRow?.settings?.pix_enabled !== false,
-            credit_enabled: mpRow?.settings?.credit_enabled !== false
-        },
         infinity_pay: {
-            active: Boolean(ipRow?.active),
+            active: ipRow ? Boolean(ipRow.active) : true,
             configuredRowExists: Boolean(ipRow),
             handle: cleanInfinitePayHandle(ipKeys.handle || ipSettings.handle || ''),
             api_key: ipKeys.api_key || '',
@@ -85,65 +88,74 @@ export async function loadPaymentConfiguration() {
     }
 }
 
-export function buildConfiguredPaymentOptions(paymentConfig, { includeCash = false } = {}) {
+export function buildConfiguredPaymentOptions(
+    paymentConfig,
+    { includeCash = false, includeCrediario = false } = {}
+) {
     const ip = paymentConfig?.infinity_pay || DEFAULT_INFINITEPAY_CONFIG;
-    const mp = paymentConfig?.mercado_pago || {};
     const options = [];
-    const showDefaultInfinitePayInPos = includeCash && !ip.configuredRowExists;
 
-    if (ip.active || showDefaultInfinitePayInPos) {
-        if (ip.pix_enabled !== false) {
-            const discountTag = ip.active && ip.pix_discount_percent > 0 ? ` (${ip.pix_discount_percent}% desc.)` : '';
-            options.push({
-                id: 'infinitepay_pix',
-                label: `⚡ InfinitePay — Pix${discountTag}`,
-                provider: 'infinitepay',
-                mode: 'pix'
-            });
-        }
-        if (ip.credit_enabled !== false) {
-            const parcelTag = ip.max_installments > 1 ? ` (até ${ip.max_installments}x)` : '';
-            options.push({
-                id: 'infinitepay_credit',
-                label: `⚡ InfinitePay — Crédito${parcelTag}`,
-                provider: 'infinitepay',
-                mode: 'credit'
-            });
-        }
-        if (ip.active && ip.debit_enabled) {
-            options.push({
-                id: 'infinitepay_debit',
-                label: '⚡ InfinitePay — Débito',
-                provider: 'infinitepay',
-                mode: 'debit'
-            });
-        }
+    if (ip.pix_enabled !== false) {
+        const discountTag = ip.pix_discount_percent > 0 ? ` (${ip.pix_discount_percent}% desc.)` : '';
+        options.push({
+            id: 'infinitepay_pix',
+            label: `⚡ InfinitePay — Pix${discountTag}`,
+            provider: 'infinitepay',
+            mode: 'pix'
+        });
     }
 
-    if (mp.active) {
-        if (mp.pix_enabled) {
-            options.push({ id: 'mercadopago_pix', label: '💠 Mercado Pago — Pix', provider: 'mercadopago', mode: 'pix' });
-        }
-        if (mp.credit_enabled) {
-            options.push({ id: 'mercadopago_credit', label: '💠 Mercado Pago — Crédito', provider: 'mercadopago', mode: 'credit' });
-        }
+    if (ip.credit_enabled !== false) {
+        const parcelTag = ip.max_installments > 1 ? ` (até ${ip.max_installments}x)` : '';
+        options.push({
+            id: 'infinitepay_credit',
+            label: `⚡ InfinitePay — Crédito${parcelTag}`,
+            provider: 'infinitepay',
+            mode: 'credit'
+        });
+    }
+
+    if (ip.debit_enabled !== false) {
+        options.push({
+            id: 'infinitepay_debit',
+            label: '⚡ InfinitePay — Débito',
+            provider: 'infinitepay',
+            mode: 'debit'
+        });
+    }
+
+    // Garante pelo menos Pix e Crédito InfinitePay se tudo foi desmarcado acidentalmente
+    if (options.length === 0) {
+        options.push(
+            { id: 'infinitepay_pix', label: '⚡ InfinitePay — Pix', provider: 'infinitepay', mode: 'pix' },
+            { id: 'infinitepay_credit', label: '⚡ InfinitePay — Crédito (até 12x)', provider: 'infinitepay', mode: 'credit' }
+        );
+    }
+
+    if (includeCrediario) {
+        options.push({
+            id: 'crediario',
+            label: '📋 Crediário (A Prazo)',
+            provider: 'store',
+            mode: 'crediario'
+        });
     }
 
     if (includeCash) {
-        options.push({ id: 'cash', label: '💵 Dinheiro', provider: 'store', mode: 'cash' });
+        options.push({
+            id: 'cash',
+            label: '💵 Dinheiro (Balcão)',
+            provider: 'store',
+            mode: 'cash'
+        });
     }
-    options.push(
-        { id: 'pix', label: '📱 Pix', provider: 'store', mode: 'pix' },
-        { id: 'credit_card', label: '💳 Cartão de Crédito', provider: 'store', mode: 'credit' },
-        { id: 'debit_card', label: '💳 Cartão de Débito', provider: 'store', mode: 'debit' }
-    );
 
     return options;
 }
 
 export function calculateConfiguredPaymentAmounts({
     baseTotal = 0,
-    paymentMethod = 'pix',
+    paymentMethod = 'infinitepay_pix',
     installments = 1,
     paymentConfig = null
 } = {}) {
@@ -159,12 +171,12 @@ export function calculateConfiguredPaymentAmounts({
     let feePercent = 0;
     let feeAmount = 0;
 
-    if (isIpPix && ip.active && ip.pix_discount_percent > 0) {
+    if (isIpPix && ip.pix_discount_percent > 0) {
         discountPercent = Number(ip.pix_discount_percent) || 0;
         discountAmount = Number(((cleanBase * discountPercent) / 100).toFixed(2));
     }
 
-    if (isIpCredit && ip.active && ip.credit_fee_mode === 'buyer') {
+    if (isIpCredit && ip.credit_fee_mode === 'buyer') {
         feePercent = clampedInstallments === 1
             ? Number(ip.credit_fee_percent || 0)
             : Number(ip.credit_installment_fee_percent || ip.credit_fee_percent || 0);
@@ -190,15 +202,14 @@ export function calculateConfiguredPaymentAmounts({
 
 export function formatPaymentMethodLabel(method = '') {
     switch (method) {
-        case 'infinitepay_pix': return '⚡ InfinitePay (Pix)';
-        case 'infinitepay_credit': return '⚡ InfinitePay (Crédito)';
-        case 'infinitepay_debit': return '⚡ InfinitePay (Débito)';
-        case 'mercadopago_pix': return '💠 Mercado Pago (Pix)';
-        case 'mercadopago_credit': return '💠 Mercado Pago (Crédito)';
-        case 'pix': return '📱 Pix';
-        case 'credit_card': return '💳 Crédito';
-        case 'debit_card': return '💳 Débito';
+        case 'infinitepay_pix': return '⚡ InfinitePay — Pix';
+        case 'infinitepay_credit': return '⚡ InfinitePay — Crédito';
+        case 'infinitepay_debit': return '⚡ InfinitePay — Débito';
+        case 'crediario': return '📋 Crediário';
         case 'cash': return '💵 Dinheiro';
+        case 'pix': return '📱 Pix (Legado)';
+        case 'credit_card': return '💳 Crédito (Legado)';
+        case 'debit_card': return '💳 Débito (Legado)';
         default: return method || '—';
     }
 }
@@ -221,6 +232,7 @@ export function resolveAccountPixDetails(paymentConfig) {
 
 export async function createInfinitePayCheckout({
     paymentConfig,
+    orderId = '',
     orderNumber,
     amount,
     items = [],
@@ -229,14 +241,13 @@ export async function createInfinitePayCheckout({
 }) {
     const ip = paymentConfig?.infinity_pay || {};
     const handle = cleanInfinitePayHandle(ip.handle || '');
-    const apiKey = (ip.api_key || '').trim();
-
-    if (!handle && !apiKey) {
-        throw new Error('Configure seu Handle (InfiniteTag) ou API Key da InfinitePay em Admin → Integrações.');
-    }
 
     const cleanAmountCents = Math.max(100, Math.round((Number(amount) || 0) * 100));
-    const formattedItems = Array.isArray(items) && items.length > 0 && items.reduce((s, i) => s + Math.round((Number(i.price) || 0) * 100) * (Number(i.quantity) || 1), 0) === cleanAmountCents
+    const itemsSumCents = Array.isArray(items)
+        ? items.reduce((s, i) => s + Math.round((Number(i.price) || 0) * 100) * (Number(i.quantity) || 1), 0)
+        : 0;
+
+    const formattedItems = Array.isArray(items) && items.length > 0 && itemsSumCents === cleanAmountCents
         ? items.map(it => ({
             description: String(it.name || it.description || 'Produto RPM Multimarca').slice(0, 100),
             price: Math.max(100, Math.round((Number(it.price) || 0) * 100)),
@@ -249,12 +260,12 @@ export async function createInfinitePayCheckout({
         }];
 
     const payload = {
-        apiKey,
         handle,
+        order_id: orderId || '',
         order_nsu: orderNumber || `RPM-${Date.now()}`,
         items: formattedItems,
         redirect_url: redirectUrl || (typeof window !== 'undefined' ? window.location.href : ''),
-        webhook_url: ip.webhook_url || '',
+        webhook_url: ip.webhook_url || getDefaultWebhookUrl(),
         customer: customer ? {
             name: customer.name || undefined,
             email: customer.email || undefined,
@@ -262,77 +273,62 @@ export async function createInfinitePayCheckout({
         } : undefined
     };
 
-    // 1. Tenta via Vercel Serverless Proxy (/api/infinitepay-checkout)
-    try {
-        const res = await fetch('/api/infinitepay-checkout', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(payload)
-        });
-        const contentType = res.headers.get('content-type') || '';
-        if (contentType.includes('application/json')) {
-            const data = await res.json();
-            if (res.ok && data?.url) {
-                return { ok: true, url: data.url, slug: data.slug || '', order_nsu: data.order_nsu || payload.order_nsu, mode: 'api' };
-            }
-            if (!res.ok && res.status !== 404) {
-                throw new Error(data?.error || `InfinitePay retornou HTTP ${res.status}`);
-            }
-        }
-    } catch (proxyErr) {
-        if (proxyErr.message && !proxyErr.message.includes('Failed to fetch') && !proxyErr.message.includes('404')) {
-            throw proxyErr;
-        }
+    const res = await fetch('/api/infinitepay-checkout', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+    });
+
+    const contentType = res.headers.get('content-type') || '';
+    if (!contentType.includes('application/json')) {
+        throw new Error('Servidor da API InfinitePay indisponível neste ambiente.');
     }
 
-    // 2. Fallback direto público se rodando fora do Vercel (ex: vite dev local) e handle configurado
-    if (handle) {
-        try {
-            const pubRes = await fetch('https://api.infinitepay.io/invoices/public/checkout/links', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                    handle,
-                    order_nsu: payload.order_nsu,
-                    items: payload.items,
-                    redirect_url: payload.redirect_url
-                })
-            });
-            if (pubRes.ok) {
-                const pubData = await pubRes.json();
-                if (pubData?.url) {
-                    return { ok: true, url: pubData.url, slug: pubData.slug || '', order_nsu: payload.order_nsu, mode: 'public_api' };
-                }
-            }
-        } catch {
-            // CORS fallback below
-        }
-
-        return {
-            ok: true,
-            url: `https://checkout.infinitepay.io/${handle}?amount=${cleanAmountCents}&order_nsu=${encodeURIComponent(payload.order_nsu)}`,
-            slug: '',
-            order_nsu: payload.order_nsu,
-            mode: 'direct_handle'
-        };
+    const data = await res.json();
+    if (!res.ok || !data?.url) {
+        throw new Error(data?.error || `InfinitePay retornou HTTP ${res.status}`);
     }
 
-    throw new Error('Não foi possível gerar o link na API da InfinitePay. Verifique o Handle / API Key em Integrações.');
+    return {
+        ok: true,
+        url: data.url,
+        slug: data.slug || '',
+        order_nsu: data.order_nsu || payload.order_nsu,
+        webhook_url: data.webhook_url || payload.webhook_url
+    };
 }
 
-export async function checkInfinitePayPayment({ paymentConfig, order_nsu, slug = '' }) {
+export async function checkInfinitePayPayment({
+    paymentConfig,
+    order_id = '',
+    order_nsu = '',
+    transaction_nsu = '',
+    slug = ''
+}) {
     const ip = paymentConfig?.infinity_pay || {};
     const handle = cleanInfinitePayHandle(ip.handle || '');
-    const apiKey = (ip.api_key || '').trim();
 
     const res = await fetch('/api/infinitepay-check', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ apiKey, handle, order_nsu, slug })
+        body: JSON.stringify({ handle, order_id, order_nsu, transaction_nsu, slug })
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
         throw new Error(data?.error || 'Não foi possível verificar o pagamento na InfinitePay.');
+    }
+    return data;
+}
+
+export async function testInfinitePayConnection(overrides = {}) {
+    const res = await fetch('/api/infinitepay-test', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(overrides)
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+        throw new Error(data?.error || 'Falha ao testar conexão com a API InfinitePay.');
     }
     return data;
 }

@@ -24,7 +24,7 @@ export default function Checkout() {
     const [form, setForm] = useState({
         name: user?.name || '', email: user?.email || '', phone: user?.phone || '',
         document: '', address: '', neighborhood: '', city: 'Macaé', state: 'RJ', zip: '',
-        delivery_type: 'pickup', delivery_region: '', payment_method: 'pix',
+        delivery_type: 'pickup', delivery_region: '', payment_method: 'infinitepay_pix',
         terms: false, notes: ''
     });
 
@@ -44,13 +44,9 @@ export default function Checkout() {
             }
             setSettings(sett);
             setPaymentConfig(pCfg);
-            if (pCfg?.infinity_pay?.active) {
-                setForm(f => ({
-                    ...f,
-                    payment_method: pCfg.infinity_pay.pix_enabled
-                        ? 'infinitepay_pix'
-                        : (pCfg.infinity_pay.credit_enabled ? 'infinitepay_credit' : f.payment_method)
-                }));
+            const opts = buildConfiguredPaymentOptions(pCfg, { includeCash: false });
+            if (opts.length > 0) {
+                setForm(f => ({ ...f, payment_method: opts[0].id }));
             }
         });
         if (user) setForm(f => ({ ...f, name: user.name || '', email: user.email || '', phone: user.phone || '' }));

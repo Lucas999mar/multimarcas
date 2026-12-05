@@ -1,22 +1,63 @@
 import { createContext, useContext, useState, useEffect, useCallback } from 'react';
 import db, { supabase, isSupabaseConfigured } from '../database/db';
+import {
+    fetchUserAccessProfile,
+    checkHasPermission,
+    getFirstAllowedAdminRoute
+} from '../utils/permissions';
 
 const AuthContext = createContext(null);
 
 export function AuthProvider({ children }) {
     const [user, setUser] = useState(null);
+    const [permissions, setPermissions] = useState([]);
+    const [roleName, setRoleName] = useState('');
     const [loading, setLoading] = useState(true);
 
-    useEffect(() => {
-        const stored = localStorage.getItem('multimarcas_user');
-        if (stored) {
-            try {
-                const parsed = JSON.parse(stored);
-                setUser(parsed);
-            } catch { /* ignore */ }
+    const refreshAccessProfile = useCallback(async (targetUser) => {
+        if (!targetUser) {
+            setPermissions([]);
+            setRoleName('');
+            return { permissions: [], roleName: '' };
         }
-        setLoading(false);
+        const profile = await fetchUserAccessProfile(targetUser);
+        setPermissions(profile.permissions);
+        setRoleName(profile.roleName);
+        return profile;
     }, []);
+
+    useEffect(() => {
+        let active = true;
+        async function restoreSession() {
+            const stored = localStorage.getItem('multimarcas_user');
+            if (stored) {
+                try {
+                    const parsed = JSON.parse(stored);
+                    if (active) setUser(parsed);
+                    await refreshAccessProfile(parsed);
+
+                    // Atualiza perfil vivo do banco se disponível (sem derrubar se offline)
+                    if (isSupabaseConfigured && parsed?.id) {
+                        const fresh = await db.getById('users', parsed.id);
+                        if (fresh && fresh.active === false && active) {
+                            setUser(null);
+                            setPermissions([]);
+                            setRoleName('');
+                            localStorage.removeItem('multimarcas_user');
+                        } else if (fresh && active) {
+                            const { password: _, password_hash: __, ...safeFresh } = fresh;
+                            setUser(safeFresh);
+                            localStorage.setItem('multimarcas_user', JSON.stringify(safeFresh));
+                            await refreshAccessProfile(safeFresh);
+                        }
+                    }
+                } catch { /* ignore */ }
+            }
+            if (active) setLoading(false);
+        }
+        restoreSession();
+        return () => { active = false; };
+    }, [refreshAccessProfile]);
 
     const logout = useCallback(() => {
         if (user?.id) {
@@ -24,10 +65,12 @@ export function AuthProvider({ children }) {
                 user_id: user.id,
                 action: 'logout',
                 entity_type: 'auth',
-                details: `Logout: ${user.email}`,
+                details: `Logout: ${user.email}`
             }).catch(() => {});
         }
         setUser(null);
+        setPermissions([]);
+        setRoleName('');
         localStorage.removeItem('multimarcas_user');
     }, [user]);
 
@@ -39,7 +82,7 @@ export function AuthProvider({ children }) {
             clearTimeout(timeout);
             timeout = setTimeout(() => {
                 logout();
-            }, 30 * 60 * 1000); // 30 min
+            }, 30 * 60 * 1000);
         };
         const events = ['mousedown', 'mousemove', 'keypress', 'scroll', 'touchstart'];
         events.forEach(e => document.addEventListener(e, resetTimer));
@@ -73,6 +116,7 @@ export function AuthProvider({ children }) {
         if (!found) throw new Error('E-mail ou senha incorretos');
 
         const { password: _, password_hash: __, ...safeUser } = found;
+        const profile = await refreshAccessProfile(safeUser);
         setUser(safeUser);
         localStorage.setItem('multimarcas_user', JSON.stringify(safeUser));
 
@@ -81,14 +125,19 @@ export function AuthProvider({ children }) {
                 user_id: found.id,
                 action: 'login',
                 entity_type: 'auth',
-                details: `Login: ${found.email}`,
+                details: `Login: ${found.email}`
             });
         } catch (auditErr) {
             console.warn('Falha não crítica ao gravar audit_log:', auditErr);
         }
 
-        return safeUser;
-    }, []);
+        return {
+            ...safeUser,
+            permissions: profile.permissions,
+            roleName: profile.roleName,
+            firstAllowedAdminPath: getFirstAllowedAdminRoute(profile.permissions)
+        };
+    }, [refreshAccessProfile]);
 
     const register = useCallback(async (data) => {
         if (!isSupabaseConfigured || !supabase) {
@@ -121,6 +170,8 @@ export function AuthProvider({ children }) {
 
         const { password: _, password_hash: __, ...safeUser } = newUser;
         setUser(safeUser);
+        setPermissions([]);
+        setRoleName('Cliente');
         localStorage.setItem('multimarcas_user', JSON.stringify(safeUser));
         return safeUser;
     }, []);
@@ -143,16 +194,23 @@ export function AuthProvider({ children }) {
     const isAdmin = user?.type === 'employee' || user?.type === 'admin' || user?.role_id?.startsWith('role-');
     const isCustomer = user?.type === 'customer' || (!isAdmin && !!user);
 
-    const hasPermission = useCallback(() => {
+    const hasPermission = useCallback((moduleKey = 'all') => {
         if (!user) return false;
-        if (user.role_id === 'role-admin' || user.role === 'admin' || user.type === 'admin') return true;
-        return true;
-    }, [user]);
+        if (user.role_id === 'role-admin' || user.type === 'admin') return true;
+        if (moduleKey === 'all') return permissions.includes('all');
+        return checkHasPermission(permissions, moduleKey);
+    }, [user, permissions]);
+
+    const getFirstAllowedAdminPath = useCallback(() => {
+        return getFirstAllowedAdminRoute(permissions);
+    }, [permissions]);
 
     return (
         <AuthContext.Provider value={{
             user, loading, login, register, logout, updateUser,
-            isAdmin, isCustomer, hasPermission, isLoggedIn: !!user
+            isAdmin, isCustomer, permissions, roleName, hasPermission,
+            getFirstAllowedAdminPath, refreshAccessProfile: () => refreshAccessProfile(user),
+            isLoggedIn: !!user
         }}>
             {children}
         </AuthContext.Provider>

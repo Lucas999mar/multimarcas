@@ -1,4 +1,5 @@
 import { useState, useEffect, useMemo } from 'react';
+import { Link } from 'react-router-dom';
 import db from '../../database/db';
 import { useToast } from '../../contexts/ToastContext';
 import { LineChart, Line, AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from 'recharts';
@@ -249,14 +250,52 @@ export default function AdminFinancial() {
 
             {tab === 'expenses' && (
                 <div>
-                    <button className="btn btn-primary" style={{ marginBottom: 16 }} onClick={() => setShowExpenseForm(true)}>+ Nova Despesa</button>
+                    <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginBottom: 16 }}>
+                        <button className="btn btn-primary" onClick={() => setShowExpenseForm(true)}>+ Nova Despesa</button>
+                        <Link to="/admin/despesas" className="btn btn-secondary">💸 Abrir Controle Completo de Despesas →</Link>
+                    </div>
                     <div className="card">
-                        <h3 style={{ fontWeight: 700, marginBottom: 16 }}>Despesas</h3>
-                        {expenses.length === 0 ? <p style={{ color: 'var(--gray-500)', textAlign: 'center', padding: 20 }}>Nenhuma despesa registrada</p> :
-                            expenses.map(e => (
-                                <div key={e.id} style={{ display: 'flex', justifyContent: 'space-between', padding: '10px 0', borderBottom: '1px solid var(--gray-800)', fontSize: '0.88rem' }}>
-                                    <div><span style={{ fontWeight: 600 }}>{e.description}</span>{e.category && <span className="badge badge-gray" style={{ marginLeft: 8 }}>{e.category}</span>}</div>
-                                    <span style={{ color: 'var(--red)', fontWeight: 700 }}>R$ {e.amount?.toFixed(2)}</span>
+                        <h3 style={{ fontWeight: 700, marginBottom: 16 }}>Despesas ({filteredExpenses.length})</h3>
+                        {filteredExpenses.length === 0 ? <p style={{ color: 'var(--gray-500)', textAlign: 'center', padding: 20 }}>Nenhuma despesa registrada no período</p> :
+                            filteredExpenses.map(e => (
+                                <div key={e.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, padding: '10px 0', borderBottom: '1px solid var(--gray-800)', fontSize: '0.88rem' }}>
+                                    <div>
+                                        <span style={{ fontWeight: 600 }}>{e.description}</span>
+                                        {e.category && <span className="badge badge-gray" style={{ marginLeft: 8 }}>{e.category}</span>}
+                                        <span className={`badge ${e.paid ? 'badge-green' : 'badge-yellow'}`} style={{ marginLeft: 8 }}>
+                                            {e.paid ? 'Paga' : 'Pendente'}
+                                        </span>
+                                        {e.due_date && <span style={{ color: 'var(--gray-500)', fontSize: '0.78rem', marginLeft: 8 }}>Venc: {new Date(`${String(e.due_date).slice(0, 10)}T12:00:00`).toLocaleDateString('pt-BR')}</span>}
+                                    </div>
+                                    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                                        <span style={{ color: 'var(--red)', fontWeight: 700 }}>R$ {Number(e.amount || 0).toFixed(2)}</span>
+                                        <button
+                                            type="button"
+                                            className="btn btn-ghost btn-icon-sm"
+                                            title={e.paid ? 'Reabrir' : 'Marcar como Paga'}
+                                            onClick={async () => {
+                                                const nextPaid = !e.paid;
+                                                await db.put('expenses', { ...e, paid: nextPaid, paid_date: nextPaid ? new Date().toISOString() : null });
+                                                toast.success(nextPaid ? 'Despesa paga!' : 'Despesa reaberta');
+                                                load();
+                                            }}
+                                        >
+                                            {e.paid ? '↩️' : '✅'}
+                                        </button>
+                                        <button
+                                            type="button"
+                                            className="btn btn-ghost btn-icon-sm"
+                                            title="Excluir"
+                                            onClick={async () => {
+                                                if (!window.confirm(`Excluir "${e.description}"?`)) return;
+                                                await db.delete('expenses', e.id);
+                                                toast.success('Despesa removida');
+                                                load();
+                                            }}
+                                        >
+                                            🗑️
+                                        </button>
+                                    </div>
                                 </div>
                             ))
                         }

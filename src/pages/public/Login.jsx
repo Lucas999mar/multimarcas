@@ -16,10 +16,10 @@ export default function Login() {
         if (!email || !password) { toast.error('Preencha todos os campos'); return; }
         setLoading(true);
         try {
-            const user = await login(email, password);
-            toast.success(`Bem-vindo, ${user.name}!`);
-            const isUserAdmin = user.type === 'employee' || user.type === 'admin' || user.role_id?.startsWith('role-');
-            if (isUserAdmin) navigate('/admin');
+            const loggedUser = await login(email, password);
+            toast.success(`Bem-vindo, ${loggedUser.name}!`);
+            const isUserAdmin = loggedUser.type === 'employee' || loggedUser.type === 'admin' || loggedUser.role_id?.startsWith('role-');
+            if (isUserAdmin) navigate(loggedUser.firstAllowedAdminPath || '/admin');
             else navigate('/conta');
         } catch (err) { toast.error(err.message); }
         setLoading(false);

@@ -2,7 +2,8 @@ import { useState, useEffect } from 'react';
 import db from '../../database/db';
 import { useAuth } from '../../contexts/AuthContext';
 import { useToast } from '../../contexts/ToastContext';
-import { formatPaymentMethodLabel } from '../../utils/paymentConfig';
+import { formatPaymentMethodLabel, checkInfinitePayPayment, loadPaymentConfiguration } from '../../utils/paymentConfig';
+import { printCompanyReceipt, downloadCompanyReceiptPdf } from '../../utils/fiscalReceipt';
 
 const statusLabels = {
     pending_payment: { l: 'Aguardando Pagamento', c: 'yellow' }, payment_analysis: { l: 'Em Análise', c: 'blue' },
@@ -16,12 +17,19 @@ export default function AdminOrders() {
     const [orders, setOrders] = useState([]);
     const [filter, setFilter] = useState('all');
     const [selected, setSelected] = useState(null);
+    const [paymentConfig, setPaymentConfig] = useState(null);
+    const [checkingId, setCheckingId] = useState('');
     const { user } = useAuth();
     const toast = useToast();
 
     useEffect(() => { load(); }, []);
     async function load() {
-        const [o, allItems] = await Promise.all([db.getAll('orders'), db.getAll('order_items')]);
+        const [o, allItems, pCfg] = await Promise.all([
+            db.getAll('orders'),
+            db.getAll('order_items'),
+            loadPaymentConfiguration()
+        ]);
+        setPaymentConfig(pCfg);
         const itemsByOrder = allItems.reduce((acc, item) => {
             if (!acc[item.order_id]) acc[item.order_id] = [];
             acc[item.order_id].push(item);
@@ -38,7 +46,10 @@ export default function AdminOrders() {
         try {
             const history = [...(order.history || []), { action: `Status alterado para: ${statusLabels[newStatus]?.l || newStatus}`, date: new Date().toISOString(), by: user?.name || 'admin' }];
             const { items: orderItems, ...orderRecord } = order;
-            await db.put('orders', { ...orderRecord, status: newStatus, history });
+            const nextPayStatus = newStatus === 'paid'
+                ? 'approved'
+                : (newStatus === 'refunded' ? 'refunded' : (newStatus === 'cancelled' ? 'rejected' : orderRecord.payment_status));
+            await db.put('orders', { ...orderRecord, status: newStatus, payment_status: nextPayStatus, history });
 
             if (newStatus === 'cancelled' || newStatus === 'refunded') {
                 for (const item of (orderItems || [])) {
@@ -69,13 +80,16 @@ export default function AdminOrders() {
                 }
             }
             if (newStatus === 'paid') {
-                await db.put('revenues', {
-                    order_id: order.id,
-                    type: 'sale',
-                    amount: order.total || 0,
-                    description: `Venda pedido ${order.number}`,
-                    source: order.channel || 'site'
-                });
+                const existingRevs = await db.query('revenues', r => r.order_id === order.id && (r.type === 'sale' || r.type === 'pos_sale'));
+                if (existingRevs.length === 0) {
+                    await db.put('revenues', {
+                        order_id: order.id,
+                        type: order.channel === 'pos' ? 'pos_sale' : 'sale',
+                        amount: order.total || 0,
+                        description: `Venda pedido ${order.number}`,
+                        source: order.channel || 'site'
+                    });
+                }
             }
 
             try {
@@ -92,6 +106,30 @@ export default function AdminOrders() {
             if (selected?.id === order.id) setSelected({ ...order, status: newStatus, history });
         } catch (err) {
             toast.error('Erro ao atualizar pedido: ' + (err.message || ''));
+        }
+    }
+
+    async function handleCheckInfinitePay(order) {
+        setCheckingId(order.id);
+        try {
+            const res = await checkInfinitePayPayment({
+                paymentConfig,
+                order_id: order.id,
+                order_nsu: order.number
+            });
+            if (res.paid) {
+                toast.success(`Pedido ${order.number} confirmado pela InfinitePay!`);
+                await load();
+                if (selected?.id === order.id && res.order) {
+                    setSelected({ ...res.order, items: order.items });
+                }
+            } else {
+                toast.info(`Pedido ${order.number} ainda não consta como pago na InfinitePay.`);
+            }
+        } catch (err) {
+            toast.error(err.message || 'Erro ao consultar InfinitePay');
+        } finally {
+            setCheckingId('');
         }
     }
 
@@ -122,8 +160,19 @@ export default function AdminOrders() {
                                     <td style={{ fontSize: '0.85rem' }}>{formatPaymentMethodLabel(o.payment_method)}</td>
                                     <td><span className={`badge badge-${st.c}`}>{st.l}</span></td>
                                     <td>
-                                        <div style={{ display: 'flex', gap: 4 }}>
+                                        <div style={{ display: 'flex', gap: 4, alignItems: 'center' }}>
                                             <button className="btn btn-ghost btn-icon-sm" onClick={() => setSelected(o)} title="Detalhes">👁️</button>
+                                            <button className="btn btn-ghost btn-icon-sm" onClick={() => printCompanyReceipt({ order: o, items: o.items }).catch(e => toast.error(e.message))} title="Imprimir Cupom">🧾</button>
+                                            {String(o.payment_method || '').startsWith('infinitepay') && o.status === 'pending_payment' && (
+                                                <button
+                                                    className="btn btn-ghost btn-icon-sm"
+                                                    onClick={() => handleCheckInfinitePay(o)}
+                                                    disabled={checkingId === o.id}
+                                                    title="Sincronizar com InfinitePay"
+                                                >
+                                                    {checkingId === o.id ? '⏳' : '🔄'}
+                                                </button>
+                                            )}
                                             <select className="form-select" value={o.status} onChange={e => updateStatus(o, e.target.value)} style={{ width: 160, padding: '6px 8px', fontSize: '0.78rem' }}>
                                                 {statusOptions.map(s => <option key={s.value} value={s.value}>{s.label}</option>)}
                                             </select>
@@ -160,6 +209,17 @@ export default function AdminOrders() {
                                 </div>
                             ))}
                             <div style={{ marginTop: 12, textAlign: 'right', fontWeight: 800, fontSize: '1.1rem' }}>Total: R$ {selected.total?.toFixed(2)}</div>
+                            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 16 }}>
+                                <button type="button" className="btn btn-secondary btn-sm" onClick={() => printCompanyReceipt({ order: selected, items: selected.items, widthMm: 80 }).catch(e => toast.error(e.message))}>
+                                    🖨️ Cupom 80mm
+                                </button>
+                                <button type="button" className="btn btn-secondary btn-sm" onClick={() => printCompanyReceipt({ order: selected, items: selected.items, widthMm: 58 }).catch(e => toast.error(e.message))}>
+                                    🖨️ Cupom 58mm
+                                </button>
+                                <button type="button" className="btn btn-primary btn-sm" onClick={() => downloadCompanyReceiptPdf({ order: selected, items: selected.items }).catch(e => toast.error(e.message))}>
+                                    📄 Baixar Cupom PDF
+                                </button>
+                            </div>
                             {selected.history && (
                                 <div style={{ marginTop: 20 }}><h4 style={{ fontWeight: 700, marginBottom: 12 }}>Histórico</h4>
                                     {selected.history.map((h, i) => (
