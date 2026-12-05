@@ -1,7 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createClient } from '@supabase/supabase-js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -28,12 +27,43 @@ function loadServerEnv() {
     return env;
 }
 
-export function getSupabaseServerClient() {
+function getSupabaseCreds() {
     const env = loadServerEnv();
-    const url = env.VITE_SUPABASE_URL || env.SUPABASE_URL;
-    const key = env.SUPABASE_SERVICE_ROLE_KEY || env.VITE_SUPABASE_ANON_KEY || env.SUPABASE_ANON_KEY;
+    const url = String(env.VITE_SUPABASE_URL || env.SUPABASE_URL || '').replace(/\/+$/, '');
+    const key = String(env.SUPABASE_SERVICE_ROLE_KEY || env.VITE_SUPABASE_ANON_KEY || env.SUPABASE_ANON_KEY || '').trim();
     if (!url || !key) return null;
-    return createClient(url, key);
+    return { url, key };
+}
+
+async function sbFetch(restPath, { method = 'GET', body = null, prefer = '' } = {}) {
+    const creds = getSupabaseCreds();
+    if (!creds) return null;
+
+    const headers = {
+        apikey: creds.key,
+        Authorization: `Bearer ${creds.key}`,
+        'Content-Type': 'application/json'
+    };
+    if (prefer) headers.Prefer = prefer;
+
+    const res = await fetch(`${creds.url}/rest/v1/${restPath}`, {
+        method,
+        headers,
+        body: body !== null ? JSON.stringify(body) : undefined
+    });
+
+    if (!res.ok) {
+        const txt = await res.text().catch(() => '');
+        throw new Error(`Supabase REST ${res.status}: ${txt}`);
+    }
+
+    const txt = await res.text();
+    if (!txt) return null;
+    try {
+        return JSON.parse(txt);
+    } catch {
+        return null;
+    }
 }
 
 export function resolvePublicBaseUrl(req) {
@@ -50,12 +80,8 @@ export function cleanHandle(raw = '') {
 }
 
 export async function getInfinitePayServerConfig() {
-    const sb = getSupabaseServerClient();
-    if (!sb) {
-        return { active: false, handle: '', apiKey: '', webhookUrl: '', settings: {} };
-    }
-    const { data: rows } = await sb.from('integrations').select('*');
-    const ipRow = (rows || []).find(
+    const rows = await sbFetch('integrations?select=*').catch(() => null);
+    const ipRow = (Array.isArray(rows) ? rows : []).find(
         r => r.id === 'infinity_pay' || r.id === 'infinitepay' || r.provider === 'infinity_pay' || r.provider === 'infinitepay'
     );
     if (!ipRow) {
@@ -70,6 +96,18 @@ export async function getInfinitePayServerConfig() {
         webhookUrl: String(settings.webhook_url || '').trim(),
         settings
     };
+}
+
+export function extractSlugFromUrl(url = '') {
+    try {
+        const u = new URL(url);
+        const slugParam = u.searchParams.get('slug') || u.searchParams.get('invoice_slug');
+        if (slugParam) return slugParam;
+        const segments = u.pathname.split('/').filter(Boolean);
+        return segments.length > 0 ? segments[segments.length - 1] : '';
+    } catch {
+        return '';
+    }
 }
 
 export async function callInfinitePayCreateLink({
@@ -152,18 +190,6 @@ export async function callInfinitePayCreateLink({
     };
 }
 
-export function extractSlugFromUrl(url = '') {
-    try {
-        const u = new URL(url);
-        const slugParam = u.searchParams.get('slug') || u.searchParams.get('invoice_slug');
-        if (slugParam) return slugParam;
-        const segments = u.pathname.split('/').filter(Boolean);
-        return segments.length > 0 ? segments[segments.length - 1] : '';
-    } catch {
-        return '';
-    }
-}
-
 export async function callInfinitePayPaymentCheck({
     apiKey = '',
     handle = '',
@@ -218,25 +244,19 @@ export async function callInfinitePayPaymentCheck({
 }
 
 export async function findOrderInSupabase({ orderId = '', orderNsu = '' }) {
-    const sb = getSupabaseServerClient();
-    if (!sb) return null;
-
     if (orderId) {
-        const { data } = await sb.from('orders').select('*').eq('id', orderId).maybeSingle();
-        if (data) return data;
+        const rows = await sbFetch(`orders?id=eq.${encodeURIComponent(orderId)}&select=*&limit=1`).catch(() => null);
+        if (Array.isArray(rows) && rows[0]) return rows[0];
     }
     if (orderNsu) {
-        const { data } = await sb.from('orders').select('*').eq('number', orderNsu).maybeSingle();
-        if (data) return data;
+        const rows = await sbFetch(`orders?number=eq.${encodeURIComponent(orderNsu)}&select=*&limit=1`).catch(() => null);
+        if (Array.isArray(rows) && rows[0]) return rows[0];
     }
     return null;
 }
 
 export async function appendOrderHistoryLink({ orderId = '', orderNsu = '', url = '', slug = '' }) {
     if (!url) return;
-    const sb = getSupabaseServerClient();
-    if (!sb) return;
-
     const order = await findOrderInSupabase({ orderId, orderNsu });
     if (!order) return;
 
@@ -256,7 +276,10 @@ export async function appendOrderHistoryLink({ orderId = '', orderNsu = '', url 
         }
     ];
 
-    await sb.from('orders').update({ history: nextHistory }).eq('id', order.id);
+    await sbFetch(`orders?id=eq.${encodeURIComponent(order.id)}`, {
+        method: 'PATCH',
+        body: { history: nextHistory }
+    });
 }
 
 function mapCaptureMethodToPaymentMethod(captureMethod = '', fallback = 'infinitepay_pix') {
@@ -273,9 +296,6 @@ export async function settleOrderInSupabase({
     paymentCheck = {},
     webhookBody = null
 }) {
-    const sb = getSupabaseServerClient();
-    if (!sb) return { settled: false, order: null };
-
     const order = await findOrderInSupabase({ orderId, orderNsu });
     if (!order) return { settled: false, order: null };
 
@@ -305,63 +325,72 @@ export async function settleOrderInSupabase({
             receipt_url: receiptUrl || null
         });
 
-        await sb
-            .from('orders')
-            .update({
+        await sbFetch(`orders?id=eq.${encodeURIComponent(order.id)}`, {
+            method: 'PATCH',
+            body: {
                 status: 'paid',
                 payment_status: 'approved',
                 payment_method: resolvedMethod,
                 history: hist
-            })
-            .eq('id', order.id);
+            }
+        });
     }
 
-    // Registra receita se ainda não houver lançamento de venda para este pedido
-    const { data: existingRevs } = await sb
-        .from('revenues')
-        .select('id, type')
-        .eq('order_id', order.id);
+    const existingRevs = await sbFetch(`revenues?order_id=eq.${encodeURIComponent(order.id)}&select=id,type`).catch(() => []);
+    const hasSaleRevenue = (Array.isArray(existingRevs) ? existingRevs : []).some(r => r.type === 'sale' || r.type === 'pos_sale');
 
-    const hasSaleRevenue = (existingRevs || []).some(r => r.type === 'sale' || r.type === 'pos_sale');
     if (!hasSaleRevenue) {
         const revAmount = Number(order.total || paidBrl || 0);
-        await sb.from('revenues').insert([{
-            order_id: order.id,
-            type: order.channel === 'pos' ? 'pos_sale' : 'sale',
-            amount: revAmount,
-            description: `Pagamento InfinitePay pedido ${order.number}`,
-            source: order.channel === 'pos' ? 'pos_infinitepay' : 'site_infinitepay'
-        }]);
+        await sbFetch('revenues', {
+            method: 'POST',
+            body: [{
+                order_id: order.id,
+                type: order.channel === 'pos' ? 'pos_sale' : 'sale',
+                amount: revAmount,
+                description: `Pagamento InfinitePay pedido ${order.number}`,
+                source: order.channel === 'pos' ? 'pos_infinitepay' : 'site_infinitepay'
+            }]
+        });
 
-        const { data: registers } = await sb.from('cash_registers').select('*');
-        const openReg = (registers || []).find(r => r.status === 'open') || (registers || [])[0];
+        const registers = await sbFetch('cash_registers?select=*').catch(() => []);
+        const regList = Array.isArray(registers) ? registers : [];
+        const openReg = regList.find(r => r.status === 'open') || regList[0];
         if (openReg) {
             const nextBal = Number((Number(openReg.current_balance || 0) + revAmount).toFixed(2));
-            await sb.from('cash_registers').update({ current_balance: nextBal }).eq('id', openReg.id);
+            await sbFetch(`cash_registers?id=eq.${encodeURIComponent(openReg.id)}`, {
+                method: 'PATCH',
+                body: { current_balance: nextBal }
+            });
         }
     }
 
-    // Baixa estoque se pedido de balcão foi criado aguardando pagamento (stock_deducted === false)
     const pendingStockDeduction = hist.some(h => h?.stock_deducted === false) && !hist.some(h => h?.stock_deducted === true);
     if (pendingStockDeduction) {
-        const { data: items } = await sb.from('order_items').select('*').eq('order_id', order.id);
-        for (const item of (items || [])) {
-            const { data: prod } = await sb.from('products').select('*').eq('id', item.product_id).maybeSingle();
+        const items = await sbFetch(`order_items?order_id=eq.${encodeURIComponent(order.id)}&select=*`).catch(() => []);
+        for (const item of (Array.isArray(items) ? items : [])) {
+            const prodRows = await sbFetch(`products?id=eq.${encodeURIComponent(item.product_id)}&select=*&limit=1`).catch(() => []);
+            const prod = Array.isArray(prodRows) ? prodRows[0] : null;
             if (prod) {
                 const stockAfter = Math.max(0, Number(prod.stock || 0) - Number(item.quantity || 1));
                 const nextSales = Number(prod.sales_count || 0) + Number(item.quantity || 1);
-                await sb.from('products').update({ stock: stockAfter, sales_count: nextSales }).eq('id', prod.id);
-                await sb.from('inventory_movements').insert([{
-                    product_id: item.product_id,
-                    product_name: prod.name,
-                    type: order.channel === 'pos' ? 'pos_sale' : 'ecommerce_sale',
-                    quantity: item.quantity,
-                    stock_before: prod.stock || 0,
-                    stock_after: stockAfter,
-                    reason: `Venda InfinitePay ${order.number}`,
-                    order_id: order.id,
-                    employee_id: null
-                }]);
+                await sbFetch(`products?id=eq.${encodeURIComponent(prod.id)}`, {
+                    method: 'PATCH',
+                    body: { stock: stockAfter, sales_count: nextSales }
+                });
+                await sbFetch('inventory_movements', {
+                    method: 'POST',
+                    body: [{
+                        product_id: item.product_id,
+                        product_name: prod.name,
+                        type: order.channel === 'pos' ? 'pos_sale' : 'ecommerce_sale',
+                        quantity: item.quantity,
+                        stock_before: prod.stock || 0,
+                        stock_after: stockAfter,
+                        reason: `Venda InfinitePay ${order.number}`,
+                        order_id: order.id,
+                        employee_id: null
+                    }]
+                });
             }
         }
         hist.push({
@@ -370,7 +399,10 @@ export async function settleOrderInSupabase({
             by: 'sistema',
             stock_deducted: true
         });
-        await sb.from('orders').update({ history: hist }).eq('id', order.id);
+        await sbFetch(`orders?id=eq.${encodeURIComponent(order.id)}`, {
+            method: 'PATCH',
+            body: { history: hist }
+        });
     }
 
     const updatedOrder = await findOrderInSupabase({ orderId: order.id });
